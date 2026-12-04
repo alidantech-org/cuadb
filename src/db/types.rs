@@ -147,6 +147,13 @@ pub struct PartitionLink {
     pub bound: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartitionStorage {
+    pub table_bytes: u64,
+    pub index_bytes: u64,
+    pub total_bytes: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogObjectKind {
     Function,
@@ -154,6 +161,18 @@ pub enum CatalogObjectKind {
     Sequence,
     UserType,
     Trigger,
+}
+
+impl CatalogObjectKind {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Function => "function",
+            Self::Procedure => "procedure",
+            Self::Sequence => "sequence",
+            Self::UserType => "type",
+            Self::Trigger => "trigger",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

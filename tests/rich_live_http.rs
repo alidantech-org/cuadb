@@ -136,7 +136,7 @@ async fn live_storage_stats_are_estimates_with_unavailable_partition_values_and_
     )
     .await;
     let orders = text(&orders);
-    assert!(orders.contains("Estimated rows 2 Engine-reported estimate; not an exact COUNT(*)"));
+    assert!(orders.contains("Estimated rows 2 Planner estimate"));
     assert!(orders.contains("Table data size 8192"));
     let (_, parent) = fetch(
         &router,

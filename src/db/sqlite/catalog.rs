@@ -366,6 +366,19 @@ impl DatabaseAdapter for SqliteCatalog {
             .map(|x| x.column)
             .collect())
     }
+    async fn exact_row_count(&self, id: &RelationId) -> Result<u64, DbError> {
+        let (kind, _) = self.meta(id).await?;
+        if kind != RelationKind::Table {
+            return Err(DbError::new(DbErrorKind::Unsupported));
+        }
+        let name = quote(&id.name)?;
+        let sql = format!("SELECT count(*) FROM main.{name}");
+        let count: i64 = self
+            .run(sqlx::query_scalar(&sql).fetch_one(&self.pool))
+            .await?;
+        u64::try_from(count).map_err(|_| DbError::new(DbErrorKind::Internal))
+    }
+
     async fn statistics(&self, id: &RelationId) -> Result<RelationStats, DbError> {
         let (kind, _) = self.meta(id).await?;
         Ok(RelationStats {

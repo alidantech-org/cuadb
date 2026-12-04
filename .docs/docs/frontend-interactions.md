@@ -72,3 +72,11 @@ The records grid is semantic HTML and remains read-only. It shows actual column 
 
 ## Accessibility and verification
 Use visible keyboard focus, aria-sort on active sortable headers, labeled buttons and appropriately announced loading or failure feedback. Test narrow viewports, long column names, Unicode names, many columns, dark/light themes, rapid sorting, stale HTMX responses and large-cell detail interactions. Keep event handlers delegated to persistent elements or explicitly reinitialized after swaps. No browser-only interaction should start a database query unnecessarily.
+
+## Explorer continuity and large-page update
+
+An opened schema lists table roots directly. Accessible partition children expand beneath their parents, including children in a different schema. A compact divider introduces Views and other available metadata groups when both sections have content. These inspection-only groups and the supported database Overview are available in Simple mode. Data, Structure and Indexes remain available in Simple mode. Advanced mode adds column previews and multi-table export selection. Object type determines the default monochrome icon. Name-based table icons are available in Sidebar settings.
+
+Explorer preferences and the last confirmed database and relation are stored in this browser under the signed-in account or trusted local scope. The saved workspace excludes SQL, filter values, credentials, and row contents. Explicit URLs take precedence, and a remembered database switch goes through the normal permission check. Large grids retain their original page sizes and mount the visible rows plus a buffer. Browser navigation to a records fragment resolves to the styled explorer shell.
+
+Sidebar row counts are planner estimates. The Indexes tab exposes a time-bounded exact count for supported PostgreSQL and SQLite tables on explicit request. PostgreSQL storage values in that tab are allocated bytes, including the applicable indexes and TOAST data. For PostgreSQL partitioned parents, the tab can include storage from visible local leaf partitions under whole-connection access. Schema storage summaries follow the physical schema of each relation. SQLite per-table storage may be unavailable.

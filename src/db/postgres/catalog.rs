@@ -12,8 +12,8 @@ use crate::db::{
     types::{
         Availability, Capability, CatalogList, CatalogObject, CatalogObjectKind, Column,
         ColumnDetail, Constraint, ConstraintKind, DbError, DbErrorKind, Engine, Index, Namespace,
-        Overview, PageRequest, PartitionLink, Relation, RelationId, RelationKind, RelationStats,
-        RowOptions, RowPage, SchemaSize,
+        Overview, PageRequest, PartitionLink, PartitionStorage, Relation, RelationId, RelationKind,
+        RelationStats, RowOptions, RowPage, SchemaSize,
     },
 };
 
@@ -318,7 +318,7 @@ impl PgCatalog {
             .bounded(
                 sqlx::query(
                     r#"SELECT n.nspname::text AS name,
-                              count(*) FILTER (WHERE c.relkind IN ('r','p','m')
+                              count(*) FILTER (WHERE c.relkind IN ('r','p','f') AND NOT c.relispartition
                                   AND pg_catalog.has_table_privilege(c.oid,'SELECT'))::int AS tables,
                               COALESCE(sum(pg_catalog.pg_total_relation_size(c.oid))
                                   FILTER (WHERE c.relkind IN ('r','m')
@@ -619,6 +619,15 @@ impl PgCatalog {
         &self,
         namespace: &str,
     ) -> Result<CatalogList<CatalogObject>, DbError> {
+        self.catalog_objects(namespace, true, None).await
+    }
+
+    async fn catalog_objects(
+        &self,
+        namespace: &str,
+        definitions: bool,
+        target: Option<(CatalogObjectKind, &str)>,
+    ) -> Result<CatalogList<CatalogObject>, DbError> {
         Self::user_schema(namespace)?;
         // Select at most 501 visible object OIDs before decompiling
         // procedure/trigger bodies. This bounds expensive source retrieval
@@ -667,19 +676,52 @@ impl PgCatalog {
                   AND pg_catalog.has_table_privilege(c.oid,'SELECT')
             )
             SELECT chosen.kind, chosen.namespace, chosen.name,
-                   CASE WHEN chosen.kind IN ('function','procedure')
-                       THEN left(pg_catalog.pg_get_functiondef(chosen.object_oid),4096)
-                        WHEN chosen.kind='trigger'
-                       THEN left(pg_catalog.pg_get_triggerdef(chosen.object_oid,true),4096)
-                        ELSE NULL END::text AS definition
+                   CASE WHEN $3 THEN left(CASE chosen.kind
+                        WHEN 'function' THEN pg_catalog.pg_get_functiondef(chosen.object_oid)
+                        WHEN 'procedure' THEN pg_catalog.pg_get_functiondef(chosen.object_oid)
+                        WHEN 'trigger' THEN pg_catalog.pg_get_triggerdef(chosen.object_oid,true)
+                        WHEN 'sequence' THEN (
+                            SELECT pg_catalog.format('AS %s START %s INCREMENT %s MINVALUE %s MAXVALUE %s CACHE %s %s',
+                                pg_catalog.format_type(s.seqtypid, NULL), s.seqstart, s.seqincrement,
+                                s.seqmin, s.seqmax, s.seqcache,
+                                CASE WHEN s.seqcycle THEN 'CYCLE' ELSE 'NO CYCLE' END)
+                            FROM pg_catalog.pg_sequence s WHERE s.seqrelid=chosen.object_oid
+                        )
+                        WHEN 'type' THEN (
+                            SELECT CASE t.typtype
+                                WHEN 'e' THEN pg_catalog.format('ENUM (%s)', (
+                                    SELECT pg_catalog.string_agg(pg_catalog.quote_literal(e.enumlabel), ', ' ORDER BY e.enumsortorder)
+                                    FROM (
+                                        SELECT enumlabel, enumsortorder FROM pg_catalog.pg_enum
+                                        WHERE enumtypid=t.oid ORDER BY enumsortorder LIMIT 512
+                                    ) e
+                                ))
+                                WHEN 'd' THEN pg_catalog.format('DOMAIN AS %s%s%s',
+                                    pg_catalog.format_type(t.typbasetype, t.typtypmod),
+                                    COALESCE(' DEFAULT ' || t.typdefault, ''),
+                                    CASE WHEN t.typnotnull THEN ' NOT NULL' ELSE '' END)
+                                WHEN 'c' THEN pg_catalog.format('COMPOSITE (%s)', (
+                                    SELECT pg_catalog.string_agg(pg_catalog.format('%I %s',
+                                        a.attname, pg_catalog.format_type(a.atttypid,a.atttypmod)), ', ' ORDER BY a.attnum)
+                                    FROM pg_catalog.pg_attribute a
+                                    WHERE a.attrelid=t.typrelid AND a.attnum>0 AND NOT a.attisdropped
+                                ))
+                            END
+                            FROM pg_catalog.pg_type t WHERE t.oid=chosen.object_oid
+                        )
+                   END, 4096) END::text AS definition
             FROM (
                 SELECT kind,namespace,name,object_oid FROM visible
+                WHERE ($4::text IS NULL OR kind=$4) AND ($5::text IS NULL OR name=$5)
                 ORDER BY kind,name COLLATE "C" LIMIT $2
             ) chosen
             ORDER BY chosen.kind,chosen.name COLLATE "C""#,
                 )
                 .bind(namespace)
-                .bind(MAX_ADVANCED_OBJECTS + 1)
+                .bind(if target.is_some() { 1 } else { MAX_ADVANCED_OBJECTS + 1 })
+                .bind(definitions)
+                .bind(target.map(|(kind, _)| kind.code()))
+                .bind(target.map(|(_, name)| name))
                 .fetch_all(&self.pool),
             )
             .await?;
@@ -946,6 +988,64 @@ impl DatabaseAdapter for PgCatalog {
     ) -> Result<CatalogList<PartitionLink>, DbError> {
         PgCatalog::list_partitions(self, id).await
     }
+    async fn exact_row_count(&self, id: &RelationId) -> Result<u64, DbError> {
+        let stats = self.relation_statistics(id).await?;
+        if !matches!(
+            stats.relation_kind,
+            Availability::Available(
+                RelationKind::Table
+                    | RelationKind::PartitionedTable
+                    | RelationKind::MaterializedView
+            )
+        ) {
+            return Err(DbError::new(DbErrorKind::Unsupported));
+        }
+        let namespace = super::row_query::quote(&id.namespace)?;
+        let name = super::row_query::quote(&id.name)?;
+        let sql = format!("SELECT pg_catalog.count(*) FROM {namespace}.{name}");
+        let count: i64 = self
+            .bounded(sqlx::query_scalar(&sql).fetch_one(&self.pool))
+            .await?;
+        u64::try_from(count).map_err(|_| DbError::new(DbErrorKind::Internal))
+    }
+
+    async fn partition_storage(
+        &self,
+        id: &RelationId,
+    ) -> Result<Option<PartitionStorage>, DbError> {
+        let oid = self.relation_oid(id).await?;
+        let totals = self.bounded(
+            sqlx::query(
+                r#"SELECT COALESCE(sum(pg_catalog.pg_table_size(oid)), 0)::bigint AS table_bytes,
+                          COALESCE(sum(pg_catalog.pg_indexes_size(oid)), 0)::bigint AS index_bytes,
+                          COALESCE(sum(pg_catalog.pg_total_relation_size(oid)), 0)::bigint AS total_bytes,
+                          count(*) AS partitions
+                   FROM (
+                       SELECT c.oid FROM pg_catalog.pg_partition_tree($1::bigint::oid) t
+                       JOIN pg_catalog.pg_class c ON c.oid=t.relid
+                       JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+                       WHERE t.isleaf AND c.relkind='r'
+                         AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')
+                         AND pg_catalog.has_table_privilege(c.oid, 'SELECT')
+                       LIMIT 5001
+                   ) leaves"#,
+            ).bind(oid).fetch_one(&self.pool)
+        ).await?;
+        let partitions: i64 = get(&totals, "partitions")?;
+        if partitions > 5000 {
+            return Ok(None);
+        }
+        let bytes = |field| {
+            let value: i64 = get(&totals, field)?;
+            u64::try_from(value).map_err(|_| DbError::new(DbErrorKind::Internal))
+        };
+        Ok(Some(PartitionStorage {
+            table_bytes: bytes("table_bytes")?,
+            index_bytes: bytes("index_bytes")?,
+            total_bytes: bytes("total_bytes")?,
+        }))
+    }
+
     async fn partition_parents(&self, namespace: &str) -> Result<Vec<PartitionLink>, DbError> {
         let rows = self
             .bounded(
@@ -1027,6 +1127,27 @@ impl DatabaseAdapter for PgCatalog {
     async fn list_advanced(&self, namespace: &str) -> Result<CatalogList<CatalogObject>, DbError> {
         PgCatalog::list_advanced(self, namespace).await
     }
+    async fn list_object_names(
+        &self,
+        namespace: &str,
+    ) -> Result<CatalogList<CatalogObject>, DbError> {
+        self.catalog_objects(namespace, false, None).await
+    }
+
+    async fn describe_object(
+        &self,
+        namespace: &str,
+        kind: CatalogObjectKind,
+        name: &str,
+    ) -> Result<Option<CatalogObject>, DbError> {
+        Ok(self
+            .catalog_objects(namespace, true, Some((kind, name)))
+            .await?
+            .items
+            .into_iter()
+            .next())
+    }
+
     async fn advanced_overview(&self) -> Result<Overview, DbError> {
         PgCatalog::advanced_overview(self).await
     }

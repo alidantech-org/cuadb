@@ -591,6 +591,7 @@ async fn users_without_grants_see_nothing_and_grants_scope_to_profile_schema_and
         "/catalog/schemas?profile=alpha",
         "/catalog/relations?schema=main&profile=alpha",
         "/catalog/data?schema=main&relation=t&profile=alpha",
+        "/catalog/count?schema=main&relation=t&profile=alpha",
         "/catalog/export?schema=main&relation=t&format=csv&profile=alpha",
         "/catalog/overview?profile=alpha",
         "/connection/status?profile=alpha",
@@ -1318,4 +1319,33 @@ async fn the_audit_log_filters_by_user_action_outcome_and_date() {
     .await
     .body;
     assert!(junk.contains("<td>user_created</td>") && !junk.contains("drop"));
+}
+
+#[tokio::test]
+async fn explorer_preferences_have_a_stable_scope_for_each_account() {
+    let world = world(true).await;
+    let (first, _) = user_cookie(&world, "first-browser-user", Role::Viewer, &[]).await;
+    let (second, _) = user_cookie(&world, "second-browser-user", Role::Viewer, &[]).await;
+    let scope = |html: &str| {
+        html.split_once(r#"name="cuadb-preference-scope" content=""#)
+            .unwrap()
+            .1
+            .split_once('"')
+            .unwrap()
+            .0
+            .to_string()
+    };
+    let first_page = get(&world.router, "/", Some(&first)).await;
+    let second_page = get(&world.router, "/", Some(&second)).await;
+    assert_ne!(scope(&first_page.body), scope(&second_page.body));
+    let signed_in_again = world
+        .svc
+        .login("first-browser-user", "a long enough passphrase!")
+        .await
+        .unwrap();
+    let cookie = format!("cuadb_session={}", signed_in_again.token);
+    assert_eq!(
+        scope(&first_page.body),
+        scope(&get(&world.router, "/", Some(&cookie)).await.body)
+    );
 }

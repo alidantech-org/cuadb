@@ -12,6 +12,9 @@ const prefs = win.cuadbPrefs;
 const S = prefs.S;
 /** Set once the rich-cell helpers below are defined (they are `const`s declared later). */
 var gridReady = false;
+/** @type {{table: HTMLTableElement, rows: HTMLTableRowElement[], render: () => void, reveal: (row: HTMLTableRowElement) => void, filter: () => void, disconnect: () => void} | null} */
+let windowedGrid = null;
+let gridPreferenceRevision = 0;
 const TP = prefs.TP;
 let restoreRequestPath = '';
 let savedRestorePath = '';
@@ -23,6 +26,42 @@ let pendingGridScrollLeft = null;
 function fetchInto(/** @type {string} */ url, /** @type {string} */ target, swap = 'outerHTML') {
   return win.htmx?.ajax('GET', url, { target, swap });
 }
+
+// Handle pagination even during the HTMX settle interval before a new link is initialized.
+let pagingGrid = false;
+document.addEventListener(
+  'click',
+  (event) => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      !(event.target instanceof Element)
+    )
+      return;
+    const link = event.target.closest('a[data-grid-page]');
+    if (!(link instanceof HTMLAnchorElement) || !link.dataset.gridPage || !win.htmx) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (pagingGrid) return;
+    pagingGrid = true;
+    Promise.resolve(
+      win.htmx.ajax('GET', link.dataset.gridPage, {
+        source: link,
+        target: '#catalog-panel',
+        swap: 'outerHTML',
+      }),
+    )
+      .catch(() => {})
+      .finally(() => {
+        pagingGrid = false;
+      });
+  },
+  true,
+);
 
 function setHash(/** @type {string} */ value) {
   const url = new URL(location.href);
@@ -95,6 +134,8 @@ function requestForLocation() {
   params.delete('collapse');
   params.delete('database');
   const profile = params.get('profile');
+  if (parts.length === 0 && params.has('schema') && params.has('relation'))
+    return '/catalog/data?' + params;
   if (parts[0] === 'table' && parts.length >= 3) {
     const [_, schema, relation, view] = parts;
     params.set('schema', schema ?? '');
@@ -196,6 +237,12 @@ document.addEventListener('htmx:configRequest', (event) => {
 document.addEventListener('htmx:beforeSwap', (event) => {
   const detail = /** @type {CustomEvent} */ (event).detail;
   const text = detail.xhr.responseText;
+  if (detail.target?.matches('.objs') && detail.xhr.status >= 400) {
+    delete detail.target.dataset.loaded;
+    detail.shouldSwap = false;
+    detail.isError = false;
+    return;
+  }
   if (
     detail.xhr.status >= 400 &&
     savedRestorePath &&
@@ -305,16 +352,22 @@ function iconName(/** @type {HTMLElement} */ slot) {
     );
   }
   if (slot.dataset.kind && /view/i.test(slot.dataset.kind)) return 'view';
+  if (!S.namedIcons) return 'table';
   const name = (slot.dataset.name ?? '').toLowerCase();
   return NAME_ICONS.find((pair) => pair[0].test(name))?.[1] ?? 'table';
 }
 
 function decorateIcons(/** @type {ParentNode} */ root = document) {
-  root.querySelectorAll('.ic-slot:not([data-done])').forEach((node) => {
+  root.querySelectorAll('.ic-slot').forEach((node) => {
     const slot = /** @type {HTMLElement} */ (node);
-    slot.dataset.done = '1';
-    if (S.icons === 'off') return;
-    const [hue, body] = IC[iconName(slot)] ?? /** @type {[number, string]} */ (IC.table);
+    const glyph = S.icons === 'off' ? '' : iconName(slot);
+    if (slot.dataset.icon === glyph) return;
+    slot.dataset.icon = glyph;
+    if (!glyph) {
+      slot.replaceChildren();
+      return;
+    }
+    const [hue, body] = IC[glyph] ?? /** @type {[number, string]} */ (IC.table);
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('class', 'ic');
     svg.setAttribute('viewBox', '0 0 24 24');
@@ -328,7 +381,7 @@ function decorateIcons(/** @type {ParentNode} */ root = document) {
     svg.setAttribute('aria-hidden', 'true');
     svg.style.setProperty('--h', String(hue));
     svg.innerHTML = body;
-    slot.replaceWith(svg);
+    slot.replaceChildren(svg);
   });
 }
 
@@ -368,10 +421,9 @@ function decorateBars(/** @type {ParentNode} */ root = document) {
   });
 }
 
-/** Advanced mode: load each expanded schema's functions, sequences, types and triggers. */
+/** Load available metadata after the schema’s relations have rendered. */
 function loadObjects() {
-  if (S.mode !== 'advanced') return;
-  document.querySelectorAll('#tree .objs[data-objs]:not([data-loaded])').forEach((node) => {
+  document.querySelectorAll('#tree .sch.o .objs[data-objs]:not([data-loaded])').forEach((node) => {
     const el = /** @type {HTMLElement} */ (node);
     el.dataset.loaded = '1';
     win.htmx?.ajax('GET', el.dataset.objs ?? '', { target: el, swap: 'innerHTML' });
@@ -575,6 +627,9 @@ function currentTable() {
 let lastMode = S.mode;
 function applyPrefs() {
   prefs.apply();
+  gridPreferenceRevision += 1;
+  decorateIcons(document);
+  windowedGrid?.render();
   formatNumbers(document);
   formatDates(document);
   decorateGrid(document);
@@ -606,8 +661,9 @@ function sheetOpen() {
 }
 function openInspector(/** @type {HTMLTableRowElement} */ row) {
   const panel = document.getElementById('insp');
-  const table = row.closest('table');
+  const table = row.closest('table') ?? windowedGrid?.table;
   if (!panel || !table) return;
+  win.cuadbRow?.classList.remove('sel');
   $$('tr.sel').forEach((el) => el.classList.remove('sel'));
   row.classList.add('sel');
   const heads = /** @type {HTMLElement[]} */ (
@@ -708,6 +764,7 @@ function closeInspector(preserveHash = false) {
     setHash('');
   const backdrop = document.getElementById('sheet-bk');
   if (backdrop) backdrop.hidden = true;
+  win.cuadbRow?.classList.remove('sel');
   $$('tr.sel').forEach((el) => el.classList.remove('sel'));
 }
 
@@ -832,8 +889,10 @@ async function loadFullValue(/** @type {HTMLButtonElement} */ button) {
 /* ------------------------------------------------------------ row selection */
 /** The number column doubles as a checkbox: the header's # becomes check-all. */
 function gridRows() {
+  const table = document.querySelector('#catalog-panel table.grid');
+  if (windowedGrid && windowedGrid.table === table) return windowedGrid.rows;
   return /** @type {HTMLTableRowElement[]} */ (
-    Array.from(document.querySelectorAll('#catalog-panel table.grid tbody tr[data-row]'))
+    Array.from(table?.querySelectorAll('tbody tr[data-row]') ?? [])
   );
 }
 function updateSelection() {
@@ -1135,24 +1194,166 @@ function deleteRow() {
 }
 
 /* ------------------------------------------------------------ grid niceties */
-/** Thousands separators on numeric cells (never on key columns), restored when turned off. */
-function formatNumbers(/** @type {ParentNode} */ root = document) {
-  root.querySelectorAll('table.grid').forEach((table) => {
-    const heads = Array.from(table.querySelectorAll('thead th'));
-    table.querySelectorAll('tbody tr[data-row]').forEach((tr) => {
-      Array.from(tr.children).forEach((node, index) => {
-        const cell = /** @type {HTMLElement} */ (node);
-        if (!cell.classList.contains('numeric') && !cell.classList.contains('num')) return;
-        if (heads[index]?.hasAttribute('data-pk') || cell.querySelector('a,[data-null]')) return;
-        const raw = cell.dataset.detail ?? '';
-        const value = Number(raw);
-        if (!raw || !Number.isFinite(value) || /e/i.test(raw)) return;
-        const text = S.sep ? value.toLocaleString() : raw;
-        if (cell.firstChild?.nodeType === Node.TEXT_NODE && cell.childNodes.length === 1) {
-          cell.firstChild.textContent = text;
+function cellContent(/** @type {HTMLElement} */ cell) {
+  return cell.firstElementChild?.classList.contains('cell-preview') ? cell.firstElementChild : cell;
+}
+
+/** Mount the visible part of a large, bounded HTML page. Detached rows retain their values
+ * and selection, so copying and filtering still cover the complete page. */
+function initGridWindow(/** @type {HTMLTableElement} */ table) {
+  const viewport = table.parentElement;
+  const body = table.tBodies[0];
+  const source = viewport?.parentElement?.querySelector('template[data-grid-rows]');
+  if (!(source instanceof HTMLTemplateElement) || !viewport || !body) return;
+  const formatted = new WeakMap();
+  const rows = /** @type {HTMLTableRowElement[]} */ (
+    Array.from(source.content.querySelectorAll('tr[data-row]'))
+  );
+  source.remove();
+  table.classList.add('windowed-grid');
+  const heads = Array.from(table.tHead?.rows[0]?.cells ?? []);
+  const spacer = () => {
+    const row = body.insertRow();
+    row.className = 'grid-spacer';
+    row.setAttribute('aria-hidden', 'true');
+    const cell = row.insertCell();
+    cell.colSpan = heads.length;
+    return cell;
+  };
+  const before = spacer();
+  const after = spacer();
+  const end = /** @type {HTMLTableRowElement} */ (after.parentElement);
+  let visible = rows;
+  /** @type {HTMLTableRowElement[]} */
+  let mounted = [];
+  let height = 24;
+  let frame = 0;
+  let windowStart = -1;
+  let windowEnd = -1;
+  const edge = 8;
+
+  const render = () => {
+    if (!table.isConnected) return;
+    const base = parseFloat(getComputedStyle(table).getPropertyValue('--rh')) || 24;
+    const newHeight = document.documentElement.classList.contains('wr') ? Math.max(50, base) : base;
+    if (newHeight !== height) {
+      const logicalOffset = viewport.scrollTop / height;
+      height = newHeight;
+      windowStart = -1;
+      table.style.setProperty('--grid-row-height', height + 'px');
+      viewport.scrollTop = logicalOffset * height;
+    }
+    const offset = Math.floor(viewport.scrollTop / height);
+    const start = Math.max(0, offset - edge);
+    const stop = Math.min(
+      visible.length,
+      offset + Math.ceil(viewport.clientHeight / height) + edge,
+    );
+    const next = visible.slice(start, stop);
+    const wanted = new Set(next);
+    for (const row of mounted) {
+      if (wanted.has(row)) continue;
+      if (row.contains(document.activeElement)) viewport.focus({ preventScroll: true });
+      row.remove();
+    }
+    before.style.height = start * height + 'px';
+    after.style.height = (visible.length - stop) * height + 'px';
+    // Insert only changed rows. Keeping surviving nodes in place preserves keyboard focus.
+    let anchor = end;
+    for (let index = next.length - 1; index >= 0; index -= 1) {
+      const row = next[index];
+      if (!row) continue;
+      row.setAttribute('aria-rowindex', String(start + index + 2));
+      row.classList.toggle('grid-even', (start + index) % 2 === 1);
+      if (row.parentElement !== body) {
+        if (formatted.get(row) !== gridPreferenceRevision) {
+          Array.from(row.cells).forEach((cell, cellIndex) =>
+            decorateGridCell(cell, heads[cellIndex]?.dataset.kind ?? 'text'),
+          );
+          formatNumberRow(row, heads);
+          if (S.dates !== 'raw' || formatted.has(row)) formatDates(row);
+          formatted.set(row, gridPreferenceRevision);
         }
-      });
+        body.insertBefore(row, anchor);
+      }
+      anchor = row;
+    }
+    mounted = next;
+  };
+
+  function schedule() {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      render();
     });
+  }
+  const observer = new ResizeObserver(schedule);
+  observer.observe(viewport);
+  viewport.addEventListener('scroll', schedule, { passive: true });
+  windowedGrid = {
+    table,
+    rows,
+    render,
+    reveal(row) {
+      const index = visible.indexOf(row);
+      if (index === -1 || row.parentElement === body) return;
+      viewport.scrollTop = index * height;
+      render();
+    },
+    filter() {
+      visible = rows.filter((row) => !row.hidden);
+      windowStart = -1;
+      table.setAttribute('aria-rowcount', String(visible.length + 1));
+      viewport.scrollTop = 0;
+      render();
+    },
+    disconnect() {
+      observer.disconnect();
+      viewport.removeEventListener('scroll', schedule);
+      cancelAnimationFrame(frame);
+    },
+  };
+  render();
+}
+
+document.addEventListener('htmx:beforeCleanupElement', (event) => {
+  if (
+    windowedGrid &&
+    event.target instanceof Element &&
+    event.target.contains(windowedGrid.table)
+  ) {
+    windowedGrid.disconnect();
+    windowedGrid = null;
+  }
+});
+
+/** Thousands separators on numeric cells, keeping their lossless source value for copies. */
+function formatNumberRow(
+  /** @type {HTMLTableRowElement} */ row,
+  /** @type {HTMLTableCellElement[]} */ heads,
+) {
+  Array.from(row.cells).forEach((cell, index) => {
+    if (!cell.classList.contains('numeric') && !cell.classList.contains('num')) return;
+    if (heads[index]?.hasAttribute('data-pk') || cell.querySelector('a,[data-null]')) return;
+    const raw = cell.dataset.detail ?? '';
+    const value = Number(raw);
+    if (!raw || !Number.isFinite(value) || /e/i.test(raw)) return;
+    const content = cellContent(cell);
+    if (content.firstChild?.nodeType === Node.TEXT_NODE && content.childNodes.length === 1) {
+      const text = S.sep ? value.toLocaleString() : raw;
+      if (content.firstChild.textContent !== text) content.firstChild.textContent = text;
+    }
+  });
+}
+
+function formatNumbers(/** @type {ParentNode} */ root = document) {
+  root.querySelectorAll('table.grid').forEach((node) => {
+    const table = /** @type {HTMLTableElement} */ (node);
+    const heads = Array.from(table.tHead?.rows[0]?.cells ?? []);
+    table
+      .querySelectorAll('tbody tr[data-row]')
+      .forEach((row) => formatNumberRow(/** @type {HTMLTableRowElement} */ (row), heads));
   });
 }
 
@@ -1169,11 +1370,30 @@ function enhanceTables(/** @type {ParentNode} */ root = document) {
     if (gridReady) decorateGrid(table.parentElement ?? document);
     const ths = Array.from(headRow.cells);
     // Natural widths come from the browser's own auto layout, measured once.
-    const natural = ths.map(
-      (th) =>
-        Math.ceil(th.getBoundingClientRect().width) +
-        (th.dataset.col ? (th.querySelector('.hico') ? 28 : 64) : 0),
-    );
+    const records = table.matches('#catalog-panel[data-relation] table.grid');
+    const natural = ths.map((th) => {
+      if (!records) return Math.ceil(th.getBoundingClientRect().width) + (th.dataset.col ? 28 : 0);
+      const label = th.dataset.col ?? '';
+      const type = simpleType(th.dataset.type ?? '', th.dataset.enum === '1');
+      const kind = columnKind(
+        label,
+        th.dataset.type ?? '',
+        th.dataset.pk === '1',
+        th.dataset.enum === '1',
+        th.classList.contains('num'),
+      );
+      const ideal = {
+        num: 108,
+        bool: 90,
+        date: 192,
+        json: 230,
+        code: 220,
+        id: 126,
+        text: 172,
+        enum: 150,
+      };
+      return Math.max(ideal[kind] ?? 144, 68 + (label.length + type.length) * 7);
+    });
     const panel = table.closest('#catalog-panel');
     const prefKey = panel instanceof HTMLElement ? tableDisplayKey(panel) : '';
     const savedWidths = S.remember && prefKey ? TP[prefKey]?.w : null;
@@ -1198,6 +1418,7 @@ function enhanceTables(/** @type {ParentNode} */ root = document) {
     };
     table.classList.add('fx');
     fit();
+    if (records) initGridWindow(table);
     ths.forEach((th, index) => {
       if (th.classList.contains('rn') || th.classList.contains('acts-h')) return;
       const handle = document.createElement('span');
@@ -1328,11 +1549,25 @@ function recallTable(/** @type {string} */ path) {
 /** Keyboard use of the grid: arrows move between rows, Ctrl/Cmd+C copies the focused row. */
 document.addEventListener('keydown', (event) => {
   const row = event.target;
+  const vertical = event.key === 'ArrowDown' || event.key === 'ArrowUp';
+  if (vertical && windowedGrid && row === windowedGrid.table.parentElement) {
+    // Scrolling a focused row off screen moves focus to the records region.
+    const first = windowedGrid.table.querySelector('tr[data-row]');
+    if (first instanceof HTMLElement) {
+      event.preventDefault();
+      first.focus();
+    }
+    return;
+  }
   if (!(row instanceof HTMLTableRowElement) || !row.dataset.row) return;
-  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+  if (vertical) {
     event.preventDefault();
-    const sibling = event.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling;
-    if (sibling instanceof HTMLElement) sibling.focus();
+    const visible = gridRows().filter((item) => !item.hidden);
+    const sibling = visible[visible.indexOf(row) + (event.key === 'ArrowDown' ? 1 : -1)];
+    if (sibling) {
+      windowedGrid?.reveal(sibling);
+      sibling.focus();
+    }
     return;
   }
   if (
@@ -1515,7 +1750,16 @@ function applyTreeView() {
     );
     holder.querySelectorAll('.sch').forEach((node) => {
       const sch = /** @type {HTMLElement} */ (node);
-      sch.classList.toggle('empty-hide', !!S.hideEmpty && sch.dataset.tables === '0');
+      const sub = sch.querySelector(':scope > .sub');
+      const objects = sub?.querySelector('.objs');
+      const empty =
+        sub?.getAttribute('data-loaded') === '1' &&
+        !sub.querySelector('.relw, .grp') &&
+        (!objects || objects.hasAttribute('data-ready'));
+      sch.classList.toggle(
+        'empty-hide',
+        !!S.hideEmpty && !!empty && !sch.classList.contains('search-results'),
+      );
     });
   }
   const flat = !S.tgroup;
@@ -1571,6 +1815,8 @@ function applyTreeView() {
         sortChildren(sub, '.relw', S.tsort, S.tdir, relName);
         const more = sub.querySelector(':scope > .rel-more');
         if (more) sub.append(more);
+        const extras = sub.querySelector(':scope > .schema-extras');
+        if (extras) sub.append(extras);
       }
     });
   }
@@ -1740,7 +1986,7 @@ function searchServerTree() {
       const relationsHref = button?.getAttribute('data-relations');
       const name = schema.getAttribute('data-schema-name') ?? '';
       if (!(sub instanceof HTMLElement) || (!href && !relationsHref)) continue;
-      if (!needle && !schema.classList.contains('o')) continue;
+      if (!needle && !schema.classList.contains('o') && S.tgroup) continue;
       const url = new URL(relationsHref ?? href ?? '', location.origin);
       url.searchParams.set('offset', '0');
       url.searchParams.set('limit', '200');
@@ -1800,24 +2046,19 @@ async function loadPartitionPage(
   }
 }
 
-function mergeSchemaGroups(/** @type {HTMLElement} */ target) {
-  const groups = new Map();
-  target.querySelectorAll(':scope > .grp[data-group]').forEach((group) => {
-    const name = group.getAttribute('data-group');
-    const existing = groups.get(name);
-    if (existing) {
-      existing
-        .querySelector(':scope > .sub')
-        ?.append(...Array.from(group.querySelector(':scope > .sub')?.children ?? []));
-      group.remove();
-    } else groups.set(name, group);
-  });
-  const tables = groups.get('Tables');
-  const views = groups.get('Views');
-  if (tables && views && tables.nextElementSibling !== views) tables.after(views);
-  Array.from(target.querySelectorAll(':scope > .objs'))
-    .slice(1)
-    .forEach((el) => el.remove());
+function mergeSchemaExtras(/** @type {HTMLElement} */ target) {
+  const [extras, ...pages] = Array.from(target.querySelectorAll(':scope > .schema-extras'));
+  if (!extras) return;
+  for (const page of pages) {
+    const views = page.querySelector(':scope > .grp[data-group="Views"]');
+    if (views) {
+      const existing = extras.querySelector(':scope > .grp[data-group="Views"] > .sub');
+      if (existing) existing.append(...Array.from(views.querySelector('.sub')?.children ?? []));
+      else extras.prepend(views);
+    }
+    page.remove();
+  }
+  target.append(extras);
 }
 
 function loadSchemaRelations(
@@ -1968,42 +2209,33 @@ function syncSidebarUrl() {
     prefs.store('schemas', Array.from(entries).slice(-20));
   }
   url.searchParams.delete('open');
-  let openQuery = '';
-  if (opened.length) {
-    openQuery = opened.map((schema) => encodeURIComponent(schema)).join(',');
-    url.searchParams.set('open', opened.join(','));
-    url.searchParams.delete('collapse');
-  } else {
-    url.searchParams.set('collapse', 'all');
-  }
+  for (const schema of opened) url.searchParams.append('open', schema);
+  if (opened.length) url.searchParams.delete('collapse');
+  else url.searchParams.set('collapse', 'all');
   if (search) url.searchParams.set('search', search);
   else url.searchParams.delete('search');
-  const href = openQuery
-    ? url.toString().replace(/([?&])open=[^&#]*/, `$1open=${openQuery}`)
-    : url.toString();
-  history.replaceState(history.state, '', href);
+  history.replaceState(history.state, '', url);
 }
 function restoreSidebarState() {
   const params = new URLSearchParams(location.search);
   const search = /** @type {HTMLInputElement | null} */ (document.getElementById('f'));
   if (search && params.has('search')) search.value = params.get('search') ?? '';
-  let opened = new Set(
-    params
-      .getAll('open')
-      .flatMap((value) => value.split(','))
-      .filter(Boolean),
-  );
-  // Read legacy links once so bookmarks made by older versions still restore.
-  if (
-    opened.size === 1 &&
-    !params.has('collapse') &&
-    (Array.from(opened)[0] ?? '').startsWith('[')
-  ) {
-    try {
-      const saved = JSON.parse(Array.from(opened)[0] ?? '[]');
-      if (Array.isArray(saved)) opened = new Set(saved.filter((name) => typeof name === 'string'));
-    } catch {
-      /* malformed URL state is ignored */
+  const expanded = params.getAll('open').filter(Boolean);
+  let opened = new Set(expanded);
+  // Older links stored a single comma-separated list or JSON array.
+  if (expanded.length === 1) {
+    const value = expanded[0] ?? '';
+    const exact = document.querySelector(`#tree .sch[data-schema-name="${CSS.escape(value)}"]`);
+    if (!exact && value.startsWith('[')) {
+      try {
+        const saved = JSON.parse(value);
+        if (Array.isArray(saved))
+          opened = new Set(saved.filter((name) => typeof name === 'string'));
+      } catch {
+        // Leave the literal value available for a matching schema.
+      }
+    } else if (!exact && value.includes(',')) {
+      opened = new Set(value.split(','));
     }
   }
   if (S.restore && !params.has('open') && !params.has('collapse')) {
@@ -2071,6 +2303,10 @@ function columnsRequest(/** @type {boolean | null} */ all) {
 document.addEventListener('click', async (event) => {
   const target = event.target;
   if (!(target instanceof Element)) return;
+  if (target.closest('[data-close-insp]')) {
+    closeInspector();
+    return;
+  }
   const foreignLink = target.closest('a.fk[href^="#fk="]');
   if (foreignLink instanceof HTMLAnchorElement) {
     event.preventDefault();
@@ -2183,7 +2419,7 @@ document.addEventListener('click', async (event) => {
     return;
   }
 
-  const profile = target.closest('[data-profile]');
+  const profile = target.closest('#cpop [data-switch-profile]');
   if (profile instanceof HTMLElement) {
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -2282,6 +2518,7 @@ document.addEventListener('click', async (event) => {
       if (opening) {
         const href = schemaBtn.getAttribute('data-relations') ?? '';
         if (href) loadSchemaRelations(holder, href);
+        loadObjects();
       }
     }
     syncSidebarUrl();
@@ -2383,6 +2620,7 @@ document.addEventListener('click', async (event) => {
     if (table && panel) {
       delete TP[tableDisplayKey(panel)];
       restoreTableDisplay(panel);
+      windowedGrid?.render();
       prefs.save();
       toast(`Reset ${table}`);
     }
@@ -2390,12 +2628,13 @@ document.addEventListener('click', async (event) => {
   }
 
   /* grid */
-  if (target.closest('[data-density]')) {
+  if (target.closest('button[data-density]')) {
     const panel = document.getElementById('catalog-panel');
     const next = (panel?.dataset.density || S.dens) === 'compact' ? 'comfortable' : 'compact';
     if (S.remember && panel) {
       const key = tableDisplayKey(panel);
       panel.dataset.density = next;
+      windowedGrid?.render();
       setTablePreference(key, { ...TP[key], dens: next });
     } else {
       S.dens = next;
@@ -2419,10 +2658,6 @@ document.addEventListener('click', async (event) => {
     deleteRow();
     return;
   }
-  if (target.closest('[data-close-insp]')) {
-    closeInspector();
-    return;
-  }
   if (target.closest('[data-columns-all]')) return columnsRequest(true);
   if (target.closest('[data-columns-none]')) return columnsRequest(false);
   if (target.closest('[data-copy-csv]')) {
@@ -2434,7 +2669,7 @@ document.addEventListener('click', async (event) => {
         (th) => th.getAttribute('data-col') ?? '',
       );
       const lines = [heads.map(quote).join(',')];
-      table.querySelectorAll('tbody tr[data-row]').forEach((tr) => {
+      gridRows().forEach((tr) => {
         lines.push(
           Array.from(tr.querySelectorAll('td:not(.rn)'))
             .map((td) =>
@@ -2726,11 +2961,15 @@ document.addEventListener('htmx:afterSwap', (event) => {
         });
       }
     }
+    if (event.target instanceof HTMLElement && event.target.matches('.objs')) {
+      event.target.dataset.ready = '1';
+      applyTreeView();
+    }
     if (event.target.matches('.sub')) {
       const subTarget = /** @type {HTMLElement} */ (event.target);
       subTarget.dataset.loading = '0';
       subTarget.dataset.loaded = '1';
-      mergeSchemaGroups(subTarget);
+      mergeSchemaExtras(subTarget);
       const more = Array.from(subTarget.querySelectorAll('[data-load-relations]'));
       more.slice(0, -1).forEach((button) => button.remove());
       filterTree();
@@ -2742,7 +2981,12 @@ document.addEventListener('htmx:afterSwap', (event) => {
     decorateBars(event.target);
     // A new page replaces the sheet's row; swaps inside the sheet itself (the editor form,
     // its messages) and elsewhere must leave it open.
-    if (event.target.id === 'mainbody' || event.target.id === 'catalog-panel') closeInspector(true);
+    if (
+      (event.target.id === 'mainbody' || event.target.id === 'catalog-panel') &&
+      !location.hash.startsWith('#row=') &&
+      !location.hash.startsWith('#fk=')
+    )
+      closeInspector(true);
   }
 });
 
@@ -2780,8 +3024,8 @@ document.addEventListener('htmx:afterSwap', (event) => {
     }
   }
   enhanceTables(document);
-  formatNumbers(document);
-  updateSelection();
+  formatNumbers(target);
+  if (target.id === 'mainbody' || target.id === 'catalog-panel') updateSelection();
   if (target.id === 'sql-tx') {
     const open = target.querySelector('[data-tx]');
     win.cuadbTx = open instanceof HTMLElement ? (open.dataset.tx ?? '') : '';
@@ -2839,6 +3083,21 @@ document.addEventListener('htmx:afterRequest', (event) => {
     fetchInto('/connection/profiles', '#cpop', 'innerHTML');
     return;
   }
+  if (restoring && path.startsWith('/catalog/data?') && detail.xhr?.status === 400) {
+    const retry = new URL(path, location.origin);
+    if (retry.searchParams.has('cursor')) {
+      retry.searchParams.delete('cursor');
+      retry.searchParams.delete('page');
+      const locationUrl = new URL(location.href);
+      locationUrl.searchParams.delete('cursor');
+      locationUrl.searchParams.delete('page');
+      history.replaceState({}, '', locationUrl);
+      restoreRequestPath = retry.pathname + retry.search;
+      toast('That page link expired. Opened the first page.');
+      fetchInto(restoreRequestPath, '#mainbody', 'innerHTML');
+      return;
+    }
+  }
   const finalRoute = routeForRequest(String(detail.pathInfo?.finalRequestPath ?? path));
   if (
     !restoring &&
@@ -2863,7 +3122,7 @@ document.addEventListener('htmx:afterRequest', (event) => {
     // Initial deep-link restoration reissues the current view through HTMX. Keep its
     // fragment so row/settings sheets remain addressable after the fragment loads.
     if (url.pathname === location.pathname) url.hash = location.hash;
-    history.pushState({}, '', url);
+    if (url.href !== location.href) history.pushState({}, '', url);
     selectActiveTable();
   }
   const cancel = document.getElementById('sql-cancel');
@@ -2958,6 +3217,10 @@ async function restoreLocation(/** @type {boolean} */ initial = false) {
   else url.searchParams.delete('database');
   if (url.href !== location.href) history.replaceState(history.state, '', url);
 
+  if (database) {
+    const label = document.getElementById('dname');
+    if (label) label.textContent = database;
+  }
   if (initial || changed) {
     const query = profile ? '?profile=' + encodeURIComponent(profile) : '';
     fetchInto('/catalog/schemas' + query, '#tree', 'innerHTML');
@@ -3011,10 +3274,11 @@ async function restoreLocation(/** @type {boolean} */ initial = false) {
 }
 function restoreRowSheet(/** @type {Any} */ row) {
   const expected = JSON.stringify(row.key ?? []);
-  const match = $$('#catalog-panel tr[data-row-key]').find(
-    (tr) => tr.getAttribute('data-row-key') === expected,
-  );
-  if (match instanceof HTMLTableRowElement) openInspector(match);
+  const match = gridRows().find((tr) => tr.dataset.rowKey === expected);
+  if (match) {
+    windowedGrid?.reveal(match);
+    openInspector(match);
+  }
 }
 function partsAdminTab() {
   return location.pathname.startsWith('/workspace/admin/');
@@ -3045,13 +3309,7 @@ window.addEventListener('hashchange', () => {
     restoreLocation();
   } else if (location.hash.startsWith('#row=')) {
     const row = decodeHash('row');
-    if (row) {
-      const expected = JSON.stringify(row.key ?? []);
-      const match = $$('#catalog-panel tr[data-row-key]').find(
-        (tr) => tr.getAttribute('data-row-key') === expected,
-      );
-      if (match instanceof HTMLTableRowElement) openInspector(match);
-    }
+    if (row) restoreRowSheet(row);
   } else {
     closeSettings();
     closeInspector(true);
@@ -4032,9 +4290,10 @@ const KIND_ICON = /** @type {Record<string, keyof typeof ICON_PATHS>} */ ({
   text: 'text',
 });
 function applyBool(/** @type {Element} */ el) {
+  const mode = String(S.boolFmt || 'dot');
+  if (el.getAttribute('data-fmt') === mode) return;
   const raw = (el.getAttribute('data-raw') ?? el.textContent ?? '').toLowerCase();
   const yes = raw === 'true' || raw === 't';
-  const mode = String(S.boolFmt || 'dot');
   el.className = `bv ${yes ? 'y' : 'n'}`;
   el.setAttribute('data-fmt', mode);
   el.replaceChildren();
@@ -4064,6 +4323,53 @@ function applyBool(/** @type {Element} */ el) {
   }
 }
 /** Rich, display-only cells: links, ids, codes, booleans, enums and typed headers. */
+function decorateGridCell(/** @type {HTMLElement} */ cell, /** @type {string} */ kind) {
+  if (cell.classList.contains('rn')) return;
+  const content = cellContent(cell);
+  cell.classList.toggle('id-col', kind === 'id');
+  cell.classList.toggle('cd-col', kind === 'code');
+  cell.querySelectorAll('.bv').forEach(applyBool);
+  if (cell.querySelector('[data-null]') || cell.querySelector('.truncation')) return;
+  const only = content.children.length === 1 ? content.firstElementChild : null;
+  const plainCode = only?.tagName === 'CODE' && !only.className;
+  if (cell.dataset.orig === undefined) {
+    if (content.children.length > 0 && !plainCode) return;
+    cell.dataset.orig = content.textContent ?? '';
+  }
+  const text = cell.dataset.orig;
+  if (!text) return;
+  if (cell.classList.contains('numeric') || kind === 'num' || kind === 'bool' || kind === 'json') {
+    return;
+  }
+  if (kind === 'code') {
+    const code = document.createElement('code');
+    code.className = 'cd';
+    code.textContent = text;
+    content.replaceChildren(code);
+    return;
+  }
+  if (kind === 'id' && UUID_RE.test(text)) {
+    const id = document.createElement('span');
+    id.className = 'idv';
+    id.title = text;
+    id.textContent = S.idFmt === 'full' ? text : `${text.slice(0, 8)}…`;
+    content.replaceChildren(id);
+    return;
+  }
+  const href = S.links === false || kind === 'date' ? '' : safeHref(text.trim());
+  if (href) {
+    const a = document.createElement('a');
+    a.className = 'url';
+    a.href = href;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.textContent = text;
+    content.replaceChildren(a);
+    return;
+  }
+  if (content.textContent !== text || content.children.length) content.textContent = text;
+}
+
 function decorateGrid(/** @type {ParentNode} */ root = document) {
   root.querySelectorAll('table.grid').forEach((node) => {
     const table = /** @type {HTMLTableElement} */ (node);
@@ -4076,8 +4382,8 @@ function decorateGrid(/** @type {ParentNode} */ root = document) {
       const cells = rows
         .map((tr) => tr.children[index])
         .filter((cell) => cell instanceof HTMLElement);
-      const isEnum = cells.some((cell) => cell.querySelector('.ev'));
-      const isFk = cells.some((cell) => cell.querySelector('a.fk'));
+      const isEnum = th.dataset.enum === '1' || cells.some((cell) => cell.querySelector('.ev'));
+      const isFk = th.dataset.fkTarget === '1' || cells.some((cell) => cell.querySelector('a.fk'));
       const kind = columnKind(
         name,
         type,
@@ -4135,55 +4441,7 @@ function decorateGrid(/** @type {ParentNode} */ root = document) {
         sind.classList.toggle('on', sortState === 'ascending' || sortState === 'descending');
       }
       cells.forEach((cell) => {
-        if (!(cell instanceof HTMLElement) || cell.classList.contains('rn')) return;
-        cell.classList.toggle('id-col', kind === 'id');
-        cell.classList.toggle('cd-col', kind === 'code');
-        cell.querySelectorAll('.bv').forEach(applyBool);
-        if (cell.querySelector('[data-null]') || cell.querySelector('.truncation')) return;
-        const only = cell.children.length === 1 ? cell.firstElementChild : null;
-        const plainCode = only?.tagName === 'CODE' && !only.className;
-        if (cell.dataset.orig === undefined) {
-          if (cell.children.length > 0 && !plainCode) return;
-          cell.dataset.orig = cell.textContent ?? '';
-        }
-        const text = cell.dataset.orig;
-        if (!text) return;
-        if (
-          cell.classList.contains('numeric') ||
-          kind === 'num' ||
-          kind === 'bool' ||
-          kind === 'json'
-        ) {
-          return;
-        }
-        cell.replaceChildren();
-        if (kind === 'code') {
-          const code = document.createElement('code');
-          code.className = 'cd';
-          code.textContent = text;
-          cell.append(code);
-          return;
-        }
-        if (kind === 'id' && UUID_RE.test(text)) {
-          const id = document.createElement('span');
-          id.className = 'idv';
-          id.title = text;
-          id.textContent = S.idFmt === 'full' ? text : `${text.slice(0, 8)}…`;
-          cell.append(id);
-          return;
-        }
-        const href = S.links === false || kind === 'date' ? '' : safeHref(text.trim());
-        if (href) {
-          const a = document.createElement('a');
-          a.className = 'url';
-          a.href = href;
-          a.target = '_blank';
-          a.rel = 'noopener noreferrer';
-          a.textContent = text;
-          cell.append(a);
-          return;
-        }
-        cell.textContent = text;
+        if (cell instanceof HTMLElement) decorateGridCell(cell, kind);
       });
     });
   });
@@ -4302,17 +4560,20 @@ function buildFilterPanel() {
   pop.append(head);
   const list = document.createElement('div');
   list.className = 'fp-list';
-  const rows = Array.from(table.querySelectorAll('tbody tr[data-row]'));
+  const rows = gridRows();
   const ths = Array.from(table.querySelectorAll('thead th'));
   ths.forEach((th, index) => {
     if (!(th instanceof HTMLElement) || !th.dataset.col) return;
     const kind = th.dataset.kind ?? 'text';
     const distinct = new Set();
-    rows.forEach((tr) => {
-      const cell = tr.children[index];
-      if (cell instanceof HTMLElement && !cell.querySelector('[data-null]'))
-        distinct.add(cell.dataset.detail ?? '');
-    });
+    if (kind === 'enum') {
+      for (const tr of rows) {
+        const cell = tr.children[index];
+        if (cell instanceof HTMLElement && !cell.querySelector('[data-null]'))
+          distinct.add(cell.dataset.detail ?? '');
+        if (distinct.size > 40) break;
+      }
+    }
     const row = document.createElement('label');
     row.className = 'fp-row';
     const label = document.createElement('span');
@@ -4417,7 +4678,7 @@ function applyFilters() {
     const v = filterValue(c);
     return v.a !== '' || v.b !== '';
   });
-  const rows = Array.from(table.querySelectorAll('tbody tr[data-row]'));
+  const rows = gridRows();
   let shown = 0;
   for (const tr of rows) {
     let ok = true;
@@ -4447,6 +4708,7 @@ function applyFilters() {
     /** @type {HTMLElement} */ (tr).hidden = !ok;
     if (ok) shown += 1;
   }
+  windowedGrid?.filter();
   const counter = document.getElementById('fp-n');
   if (counter)
     counter.textContent = active.length
@@ -4540,7 +4802,16 @@ function initHScroll(/** @type {ParentNode} */ root = document) {
       thumb.style.width = `${size}px`;
       thumb.style.transform = `translateX(${left}px)`;
     };
-    gw.addEventListener('scroll', update, { passive: true });
+    let lastLeft = gw.scrollLeft;
+    gw.addEventListener(
+      'scroll',
+      () => {
+        if (gw.scrollLeft === lastLeft) return;
+        lastLeft = gw.scrollLeft;
+        update();
+      },
+      { passive: true },
+    );
     if (typeof ResizeObserver !== 'undefined') {
       const observer = new ResizeObserver(update);
       observer.observe(gw);
@@ -4676,13 +4947,13 @@ document.addEventListener('htmx:afterSwap', (event) => {
   const target = event.target;
   if (target instanceof Element && (target.id === 'sqlout' || target.id === 'oa-out'))
     decorateSqlOutput(target);
-  formatDates(document);
-  decorateGrid(document);
-  initHScroll(document);
+  if (target instanceof Element) {
+    formatDates(target);
+    initHScroll(target);
+  }
 });
-document.addEventListener('htmx:afterSettle', () => {
-  decorateGrid(document);
-  initHScroll(document);
+document.addEventListener('htmx:afterSettle', (event) => {
+  if (event.target instanceof Element) initHScroll(event.target);
 });
 gridReady = true;
 decorateGrid(document);

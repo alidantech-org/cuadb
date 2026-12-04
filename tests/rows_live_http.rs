@@ -44,16 +44,17 @@ async fn fetch(router: &Router, path: &str) -> (StatusCode, String) {
     (status, String::from_utf8_lossy(&body).into_owned())
 }
 
-/// href of the footer link with this label, HTML-entity decoded.
+/// Fragment URL of an enabled pagination control, HTML-entity decoded.
 fn link(html: &str, label: &str) -> Option<String> {
-    let end = html.find(&format!(">{label}</a>"))?;
-    let start = html[..end].rfind("href=\"")? + 6;
-    let stop = start + html[start..].find('"')?;
-    Some(
-        html[start..stop]
-            .replace("&amp;", "&")
-            .replace("&#38;", "&"),
-    )
+    let end = html.find(&format!("aria-label=\"{label}\""))?;
+    let start = html[..end].rfind('<')?;
+    let anchor = html.get(start..end)?.strip_prefix("<a ")?;
+    assert!(
+        anchor.contains("href=\"/?"),
+        "native links must reopen the shell"
+    );
+    let url = anchor.split_once("data-grid-page=\"")?.1.split_once('"')?.0;
+    Some(url.replace("&amp;", "&").replace("&#38;", "&"))
 }
 
 const BASE: &str = "/catalog/data?schema=cuadb_fixture&relation=paging&size=50";
@@ -64,17 +65,17 @@ async fn live_first_middle_last_pages_have_accurate_controls_and_ranges() {
     let (router, manager) = app(&url);
     let (status, first) = fetch(&router, BASE).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(first.contains("<button type=\"button\" disabled>Previous</button>"));
+    assert!(first.contains("disabled aria-label=\"Previous page\""));
     assert!(first.contains("1–50"));
-    let next = link(&first, "Next").expect("next link on first page");
+    let next = link(&first, "Next page").expect("next link on first page");
     let (_, second) = fetch(&router, &next).await;
     assert!(second.contains("51–100"));
-    assert!(link(&second, "Previous").is_some() && link(&second, "Next").is_some());
-    let next = link(&second, "Next").unwrap();
+    assert!(link(&second, "Previous page").is_some() && link(&second, "Next page").is_some());
+    let next = link(&second, "Next page").unwrap();
     let (_, last) = fetch(&router, &next).await;
     assert!(last.contains("101–120"));
-    assert!(last.contains("<button type=\"button\" disabled>Next</button>"));
-    let previous = link(&last, "Previous").unwrap();
+    assert!(last.contains("disabled aria-label=\"Next page\""));
+    let previous = link(&last, "Previous page").unwrap();
     let (_, back) = fetch(&router, &previous).await;
     assert!(back.contains("51–100"));
     let (_, empty) = fetch(
@@ -82,7 +83,7 @@ async fn live_first_middle_last_pages_have_accurate_controls_and_ranges() {
         "/catalog/data?schema=cuadb_fixture&relation=empty_paging",
     )
     .await;
-    assert!(empty.contains("0–0") && empty.contains("disabled>Next<"));
+    assert!(empty.contains("0–0") && empty.contains("disabled aria-label=\"Next page\""));
     manager.close().await;
 }
 
@@ -197,7 +198,7 @@ async fn live_navigation_links_keep_sort_and_size_and_sorting_resets_paging() {
         &format!("{BASE}&sort=amount&direction=desc&column=id&column=amount&pick=1"),
     )
     .await;
-    let next = link(&first, "Next")
+    let next = link(&first, "Next page")
         .unwrap_or_else(|| panic!("no next: {}", &first[..first.len().min(600)]));
     for kept in [
         "size=50",
@@ -212,13 +213,11 @@ async fn live_navigation_links_keep_sort_and_size_and_sorting_resets_paging() {
     let (_, second) = fetch(&router, &next).await;
     assert!(second.contains("51–100"));
     // Header sort links on a later page restart at page 1: no cursor, no page.
-    let header_link = link(&second, "▲").or_else(|| {
-        let start = second.find("sort=amount")?;
-        let from = second[..start].rfind("href=\"")? + 6;
-        let to = from + second[from..].find('"')?;
-        Some(second[from..to].replace("&#38;", "&"))
-    });
-    let header_link = header_link.expect("a sort link exists in the header");
+    let header_link = second
+        .split_once("class=\"sortlink\" href=\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .expect("a sort link exists in the header")
+        .0;
     assert!(!header_link.contains("cursor=") && !header_link.contains("page="));
     manager.close().await;
 }

@@ -4,9 +4,9 @@
 //! an explicit adapter enum can provide dispatch once multiple engines exist.
 
 use super::types::{
-    Capability, CatalogList, CatalogObject, Column, ColumnDetail, Constraint, DbError, Engine,
-    Index, Namespace, Overview, PageRequest, PartitionLink, Relation, RelationId, RelationStats,
-    RowOptions, RowPage,
+    Capability, CatalogList, CatalogObject, CatalogObjectKind, Column, ColumnDetail, Constraint,
+    DbError, Engine, Index, Namespace, Overview, PageRequest, PartitionLink, PartitionStorage,
+    Relation, RelationId, RelationStats, RowOptions, RowPage,
 };
 #[async_trait::async_trait]
 pub trait DatabaseAdapter: Send + Sync {
@@ -23,6 +23,15 @@ pub trait DatabaseAdapter: Send + Sync {
     async fn relations(&self, namespace: &str) -> Result<Vec<Relation>, DbError>;
     async fn columns(&self, relation: &RelationId) -> Result<Vec<Column>, DbError>;
     async fn statistics(&self, relation: &RelationId) -> Result<RelationStats, DbError>;
+    async fn exact_row_count(&self, _relation: &RelationId) -> Result<u64, DbError> {
+        Err(DbError::new(super::types::DbErrorKind::Unsupported))
+    }
+    async fn partition_storage(
+        &self,
+        _relation: &RelationId,
+    ) -> Result<Option<PartitionStorage>, DbError> {
+        Ok(None)
+    }
     /// Optional extended metadata. Other engines explicitly return Unsupported.
     async fn column_details(&self, _: &RelationId) -> Result<CatalogList<ColumnDetail>, DbError> {
         Err(DbError::new(super::types::DbErrorKind::Unsupported))
@@ -94,6 +103,26 @@ pub trait DatabaseAdapter: Send + Sync {
     }
     async fn list_advanced(&self, namespace: &str) -> Result<CatalogList<CatalogObject>, DbError> {
         self.advanced_objects(namespace).await
+    }
+    /// Sidebar entries are names only, so opening a schema need not fetch definitions.
+    async fn list_object_names(
+        &self,
+        namespace: &str,
+    ) -> Result<CatalogList<CatalogObject>, DbError> {
+        self.list_advanced(namespace).await
+    }
+    async fn describe_object(
+        &self,
+        namespace: &str,
+        kind: CatalogObjectKind,
+        name: &str,
+    ) -> Result<Option<CatalogObject>, DbError> {
+        Ok(self
+            .list_advanced(namespace)
+            .await?
+            .items
+            .into_iter()
+            .find(|object| object.kind == kind && object.name == name))
     }
     async fn advanced_overview(&self) -> Result<Overview, DbError> {
         self.overview().await

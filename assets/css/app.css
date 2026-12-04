@@ -1140,7 +1140,6 @@ a.fk {
 .fo + .sub .row {
   padding-left: 25px;
 }
-.exm #seg,
 .exm [data-ex='linked'] {
   display: none;
 }
@@ -1862,10 +1861,6 @@ td.acts .btn {
 }
 .sh.g {
   padding-left: 20px;
-}
-.exm .objs,
-.exm .ov-row {
-  display: none;
 }
 a.br {
   color: inherit;
@@ -6898,41 +6893,178 @@ table.mini td.nul {
   --rh: 34px;
 }
 
-/* Dedicated partition disclosure keeps opening the relation and previewing columns available. */
-.partition-toggle {
+/* Each tree level advances by one small step. Reserve the same disclosure slot on leaves. */
+.ic-slot {
+  display: contents;
+}
+#tree {
+  --tree-indent: 10px;
+  --tree-disclosure: 16px;
+  --tree-guide: color-mix(in srgb, var(--mu) 30%, transparent);
+}
+#tree .sch > .sub,
+#tree .grp[data-group] > .sub,
+#tree .partition-children {
+  margin: 0 0 2px var(--tree-indent);
+  padding: 0;
+  border-left: 1px solid var(--tree-guide);
+}
+#tree .sch-head .sh,
+#tree .grp[data-group] > .sh {
+  gap: 5px;
+  padding-left: 5px;
+  padding-right: 6px;
+}
+#tree .sch-head .sh .ch {
+  margin-right: 0;
+}
+#tree .relw > a.row {
+  padding-left: var(--tree-disclosure);
+}
+#tree .relw > .cols-slot .cols {
+  margin-left: var(--tree-indent);
+}
+#tree .relw:has(> .tree-more) > a.row {
+  padding-right: 24px;
+}
+#tree .partition-toggle {
   position: absolute;
   top: 0;
   left: 0;
   display: grid;
   place-items: center;
-  width: 16px;
+  width: var(--tree-disclosure);
   height: 24px;
   color: var(--mu);
   z-index: 1;
 }
-.partition-toggle[aria-expanded='true'] .ch {
-  transform: rotate(90deg);
+#tree .ch {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  margin: 0 2px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  color: var(--mu);
+  transform: rotate(-45deg);
 }
-#tree .partition-parent > a.row {
-  padding-left: 18px;
+#tree .sch.o > .sch-head > .sh .ch,
+#tree .sch.search-results > .sch-head > .sh .ch,
+#tree .grp.o > .sh .ch,
+#tree .relw.o > .cv .ch,
+#tree .partition-toggle[aria-expanded='true'] .ch {
+  transform: rotate(45deg);
 }
 html:not(.exm) #tree .partition-parent > .cv {
-  left: 16px;
+  left: auto;
+  right: 1px;
+}
+html:not(.exm) #tree .partition-parent:has(> .tree-more) > .cv {
+  right: 23px;
 }
 html:not(.exm) #tree .partition-parent > a.row {
-  padding-left: 34px;
+  padding-right: 18px;
+}
+html:not(.exm) #tree .partition-parent:has(> .tree-more) > a.row {
+  padding-right: 42px;
+}
+#tree.selmode .relw > a.row {
+  padding-left: 32px;
 }
 #tree.selmode .partition-parent > .partition-toggle {
-  left: 20px;
+  left: 16px;
 }
-#tree.selmode .partition-parent > a.row {
-  padding-left: 38px;
-}
-.partition-children {
-  margin-left: 11px;
-  padding-left: 8px;
-  border-left: 1px solid var(--bd);
-}
-.relation-kind {
+#tree .relation-kind {
   font-size: 10px;
+  white-space: nowrap;
+}
+
+#tree .sub:has(> .relw) > .schema-extras:has(.grp) {
+  margin-top: 5px;
+  border-top: 1px solid var(--bd);
+  padding-top: 5px;
+}
+#tree .sub:has(> .schema-extras .grp) > .relations-empty {
+  display: none;
+}
+
+/* The table owns horizontal and vertical scrolling. Its intrinsic size must not size the shell. */
+#mainbody,
+#catalog-panel,
+#catalog-panel .wrap {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+#catalog-panel .wrap {
+  overflow: clip;
+}
+#catalog-panel .wrap > .gw {
+  contain: inline-size;
+}
+#catalog-panel .wrap:has(> .hbar:not([hidden])) > .gw {
+  margin-bottom: 14px;
+}
+#catalog-panel > .bar,
+#catalog-panel > .foot {
+  flex: none;
+  height: auto;
+  flex-wrap: wrap;
+}
+#catalog-panel > .bar {
+  position: relative;
+  padding-block: 5px;
+  column-gap: 6px;
+  row-gap: 4px;
+}
+#catalog-panel .bar h1 {
+  max-inline-size: 100%;
+}
+#catalog-panel .row-search > input {
+  flex: 1 1 132px;
+  max-inline-size: min(220px, 100%);
+}
+#catalog-panel .bar .pop {
+  top: calc(100% - 2px);
+  max-inline-size: calc(100% - 16px);
+}
+#catalog-panel > .foot {
+  min-height: 32px;
+}
+#catalog-panel .windowed-grid {
+  --grid-row-height: 24px;
+  overflow-anchor: none;
+}
+.windowed-grid tbody tr[data-row] > td {
+  height: var(--grid-row-height);
+  padding-block: 0;
+}
+.windowed-grid .grid-spacer,
+.windowed-grid .grid-spacer > td {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.windowed-grid .cell-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wr .windowed-grid .cell-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  max-height: 42px;
+  line-height: 20px;
+}
+.zb .windowed-grid tbody tr:nth-child(even):not(.grid-even):not(:hover):not(.sel) td {
+  background: transparent;
+}
+.zb .windowed-grid tbody .grid-even:not(:hover):not(.sel) td {
+  background: var(--sf2);
+}
+@media (max-width: 760px) {
+  #catalog-panel > .bar {
+    white-space: normal;
+  }
 }

@@ -72,6 +72,16 @@ impl DatabaseAdapter for Fake {
             _ => Err(DbError::new(DbErrorKind::PermissionDenied)),
         }
     }
+    async fn relation_sizes(
+        &self,
+        _: &str,
+    ) -> Result<Vec<cuadb::db::types::RelationSize>, DbError> {
+        Ok(vec![cuadb::db::types::RelationSize {
+            name: "users".into(),
+            rows: Some(42),
+            bytes: Some(8192),
+        }])
+    }
     async fn columns(&self, _: &RelationId) -> Result<Vec<Column>, DbError> {
         Ok(vec![])
     }
@@ -205,7 +215,7 @@ async fn relations_route_lists_adapter_relations() {
     let (status, body) = get(Mode::Healthy, "/catalog/relations?schema=main", 2000).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("users"));
-    assert!(body.contains("data-details=\"false\""));
+    assert!(body.contains("data-rows=\"-1\""));
     assert!(!body.contains("data-count"));
     let (_, detailed) = get(
         Mode::Healthy,
@@ -213,7 +223,7 @@ async fn relations_route_lists_adapter_relations() {
         2000,
     )
     .await;
-    assert!(detailed.contains("data-details=\"true\""));
+    assert!(detailed.contains("data-rows=\"42\"") && detailed.contains("data-count"));
 }
 
 #[tokio::test]
@@ -222,7 +232,7 @@ async fn relation_search_returns_exact_names_without_waiting_for_statistics() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("units"));
     assert!(!body.contains("users"));
-    assert!(body.contains("data-details=\"false\""));
+    assert!(body.contains("data-rows=\"-1\""));
 }
 
 #[tokio::test]
@@ -532,5 +542,33 @@ async fn status_fragment_never_retriggers_itself_on_load() {
         "a self-replacing fragment must not trigger on load"
     );
     let (_, page) = get(Mode::Healthy, "/", 2000).await;
-    assert!(page.matches(r#"hx-trigger="load""#).count() >= 1);
+    assert!(page.contains(r#"id="tree""#) && page.contains(r#"id="cpop""#));
+    assert!(
+        !page.contains(r#"hx-trigger="load""#),
+        "restore must choose the profile before loading the catalog"
+    );
+}
+
+#[tokio::test]
+async fn data_fragment_opened_as_a_document_redirects_to_the_styled_explorer() {
+    let limits = Config::from_values(&[]).unwrap().limits;
+    let app = router_with_state(
+        &limits,
+        AppState::with_adapter(Arc::new(Fake(Mode::Healthy))),
+    );
+    let response = app
+        .oneshot(
+            Request::get(
+                "/catalog/data?schema=main&relation=t&size=50&page=2&column=id&column=note",
+            )
+            .header("sec-fetch-dest", "document")
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let target = response.headers()["location"].to_str().unwrap();
+    assert!(target.starts_with("/?schema=main&relation=t&size=50"));
+    assert!(target.contains("column=id&column=note") && target.contains("page=2"));
 }

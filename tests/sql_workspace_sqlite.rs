@@ -1570,11 +1570,11 @@ async fn advanced_object_routes_are_empty_on_engines_without_them_and_validate_i
             .0,
         StatusCode::FORBIDDEN
     );
-    // The tree links to the overview and reserves a place for objects, without inline code.
+    // The tree omits features the SQLite adapter does not expose.
     let (_, tree) = get(&w.router, &w.admin, "/catalog/schemas").await;
-    assert!(tree.contains("ov-row") && tree.contains("/catalog/overview"));
+    assert!(!tree.contains("ov-row") && !tree.contains("/catalog/overview"));
     let (_, rel) = get(&w.router, &w.admin, "/catalog/relations?schema=main").await;
-    assert!(rel.contains(r#"data-objs="/catalog/objects?schema=main""#));
+    assert!(!rel.contains("data-objs="));
 }
 
 #[tokio::test]
@@ -1654,16 +1654,15 @@ async fn grid_structure_and_tree_show_links_markers_groups_and_escape_hostile_va
     .await;
     assert_eq!(status, StatusCode::OK);
     assert!(empty.contains("No rows are visible for this relation") || kids.contains("kids"));
-    // The Advanced tree groups tables and shows counts.
+    // A schema lists its tables directly.
     let (_, grouped) = get(
         &w.router,
         &w.admin,
         "/catalog/relations?schema=main&group=1",
     )
     .await;
-    assert!(
-        grouped.contains(r#"data-group="Tables""#) && grouped.contains(r#"<span class="tag">"#)
-    );
+    assert!(!grouped.contains(r#"data-group="Tables""#));
+    assert!(grouped.contains(r#"data-relation-name="items""#));
     let (_, flat) = get(&w.router, &w.admin, "/catalog/relations?schema=main").await;
     assert!(!flat.contains(r#"data-group="Tables""#));
     // Related-table ZIP links are offered, and a user without grants is told so in the tree.

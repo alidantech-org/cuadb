@@ -108,7 +108,8 @@ async fn live_grouped_tree_nests_partitions_but_search_can_find_them() {
     let Some(url) = url() else { return };
     let (status, root) = fetch(&url, "/catalog/relations?schema=cuadb_fixture&group=1").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(root.contains("data-group=\"Tables\"") && root.contains("data-group=\"Views\""));
+    assert!(!root.contains("data-group=\"Tables\""));
+    assert!(root.contains("data-group=\"Views\"") && root.contains("class=\"schema-extras\""));
     assert!(
         root.contains("Materialized view") && root.contains("aria-label=\"Partitions of events\"")
     );
@@ -122,4 +123,41 @@ async fn live_grouped_tree_nests_partitions_but_search_can_find_them() {
         assert_eq!(status, StatusCode::OK);
         assert!(html.contains("data-relation-name=\"events_2026\""));
     }
+}
+
+#[tokio::test]
+async fn live_object_details_include_enum_labels_and_routine_source() {
+    let Some(url) = url() else { return };
+    let (_, tree) = fetch(&url, "/catalog/objects?schema=cuadb_fixture").await;
+    assert!(tree.contains("review_state") && tree.contains("Procedures"));
+    let (status, page) = fetch(
+        &url,
+        "/catalog/object?schema=cuadb_fixture&kind=type&name=review_state",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("ENUM (") && page.contains("approved"));
+}
+
+#[tokio::test]
+async fn live_counts_and_partition_storage_are_measured_separately() {
+    let Some(url) = url() else { return };
+    let (status, count) = fetch(&url, "/catalog/count?schema=cuadb_fixture&relation=events").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(count, "1 visible row at the time of the count");
+    let (status, indexes) = fetch(
+        &url,
+        "/catalog/indexes?schema=cuadb_fixture&relation=events",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let bytes: i64 =
+        sqlx::query_scalar("SELECT pg_total_relation_size('cuadb_fixture.events_2026')")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(indexes.contains("visible local leaf partitions"));
+    assert!(indexes.contains(&format!("{bytes} bytes")));
+    pool.close().await;
 }

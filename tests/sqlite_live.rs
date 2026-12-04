@@ -579,3 +579,30 @@ async fn wal_databases_on_a_read_only_mount_fail_closed_and_are_documented() {
     manager.close().await;
     restore(&root, &db);
 }
+
+#[tokio::test]
+async fn sqlite_tables_render_directly_and_can_be_counted_on_demand() {
+    let root = scratch("count");
+    let db = root.join("count.db");
+    make_db(
+        &db,
+        &[
+            "CREATE TABLE records (id INTEGER PRIMARY KEY)",
+            "INSERT INTO records VALUES (1),(2),(3)",
+            "CREATE VIEW selected_records AS SELECT * FROM records",
+        ],
+    )
+    .await;
+    let manager = open(&db, &root);
+    let app = router(&manager);
+    let (status, tree) = fetch(&app, "/catalog/relations?schema=main&group=1").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        tree.contains("data-relation-name=\"records\"") && tree.contains("data-group=\"Views\"")
+    );
+    assert!(!tree.contains("data-group=\"Tables\"") && !tree.contains("data-objs="));
+    let (status, count) = fetch(&app, "/catalog/count?schema=main&relation=records").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(count, "3 visible rows at the time of the count");
+    manager.close().await;
+}

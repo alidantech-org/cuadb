@@ -7,7 +7,7 @@
   <a href="{{ relation.href }}" class="row" data-kind="{{ relation.kind }}" hx-get="{{ relation.href }}" hx-target="#mainbody" hx-swap="innerHTML" hx-sync="#mainbody:replace" title="{{ relation.kind }}{% if !relation.size_label.is_empty() %} · {{ relation.size_label }}{% endif %}{% if !relation.rows_label.is_empty() %} · {{ relation.rows_label }}{% endif %}" aria-label="Open {{ relation.kind }} {{ relation.label }}">
     <i class="ic-slot" data-ic="relation" data-name="{{ relation.name }}" data-kind="{{ relation.kind }}" aria-hidden="true"></i><span class="n">{{ relation.label }}</span>
     {% if !relation.rows_label.is_empty() %}<span class="c" data-count>{{ relation.rows_label }}</span>{% endif %}
-    {% if relation.kind != "Table" && (relation.rows_label.is_empty() || relation.is_view) %}<span class="c relation-kind">{{ relation.kind }}</span>{% endif %}
+    {% if relation.is_view && relation.kind != "View" %}<span class="c relation-kind">{{ relation.kind }}</span>{% endif %}
   </a>
   {% if can_manage && !relation.is_view %}
   <button class="tree-more" type="button" data-obj-menu data-scope="table" data-schema="{{ relation.schema }}" data-rel="{{ relation.name }}" data-profile="{{ profile }}" aria-haspopup="menu" aria-label="Actions for table {{ relation.schema }}.{{ relation.name }}" title="Table actions">⋯</button>

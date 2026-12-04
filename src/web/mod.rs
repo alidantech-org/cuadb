@@ -87,7 +87,13 @@ pub async fn explorer(
         title: "CuaDB · Database explorer",
         csrf: auth.0.csrf().to_string(),
         preference_scope: auth.0.user_id().map_or_else(
-            || "local".to_string(),
+            || {
+                if auth.0.is_public_connection_manager() {
+                    "public".into()
+                } else {
+                    "local".into()
+                }
+            },
             |user_id| format!("account-{user_id}"),
         ),
         default_profile: state

@@ -130,6 +130,7 @@ fn api_routes() -> Router<crate::state::AppState> {
         .route("/catalog/columns", get(web::catalog::columns))
         .route("/catalog/links", get(web::catalog::links))
         .route("/catalog/data", get(web::rows::data))
+        .route("/catalog/count", get(web::catalog::exact_count))
         .route("/catalog/cell", get(web::rows::cell))
         .route("/catalog/foreign", get(web::rows::foreign_row))
         .route("/catalog/export", get(web::export::export))

@@ -1,21 +1,26 @@
 {% if !branch %}<span class="sr-only">Relations in {{ schema }}</span>{% endif %}
 {% if relations.is_empty() %}
-  <div class="note" role="status">{{ note }}</div>
-{% else if grouped && !branch %}
-  {% for group in groups %}
-  <div class="grp o" data-group="{{ group.name }}">
-    <button class="sh g" type="button" data-g aria-expanded="true"><span class="ch" aria-hidden="true"></span>{{ group.name }}<span class="tag">{{ group.count }}</span></button>
-    <div class="sub">
-      {% for relation in relations %}{% if relation.is_view == group.is_view %}{% include "components/relation_row.html" %}{% endif %}{% endfor %}
-    </div>
-  </div>
-  {% endfor %}
+  <div class="note relations-empty" role="status">{{ note }}</div>
 {% else %}
-  {% for relation in relations %}{% include "components/relation_row.html" %}{% endfor %}
+  {% for relation in relations %}
+    {% if !grouped || branch || !relation.is_view %}{% include "components/relation_row.html" %}{% endif %}
+  {% endfor %}
 {% endif %}
 {% if truncated && next_href.is_empty() && !relations.is_empty() %}<div class="note" role="status">{{ note }}</div>{% endif %}
 {% if !next_href.is_empty() %}
   {% if branch %}<button class="ci rel-more" type="button" data-partitions-more="{{ next_href }}"><span><b>Load more partitions…</b></span></button>
   {% else %}<button class="ci rel-more" type="button" data-load-relations data-href="{{ next_href }}" data-schema="{{ schema }}"><span><b>Load more relations…</b></span></button>{% endif %}
 {% endif %}
-{% if !branch %}<div class="objs" data-objs="{{ objects_href }}" data-details="{{ details }}"></div>{% endif %}
+{% if grouped && !branch && (has_views || !objects_href.is_empty()) %}
+<div class="schema-extras">
+  {% if has_views %}
+  <div class="grp o" data-group="Views">
+    <button class="sh g" type="button" data-g aria-expanded="true"><span class="ch" aria-hidden="true"></span><i class="ic-slot" data-ic="folder" aria-hidden="true"></i>Views<span class="tag">{{ view_count }}</span></button>
+    <div class="sub">
+      {% for relation in relations %}{% if relation.is_view %}{% include "components/relation_row.html" %}{% endif %}{% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  {% if !objects_href.is_empty() %}<div class="objs" data-objs="{{ objects_href }}"></div>{% endif %}
+</div>
+{% endif %}

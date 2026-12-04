@@ -10,8 +10,8 @@ use axum::{
 use crate::{
     auth::{Action, Resource},
     db::types::{
-        Availability, CatalogList, ColumnDetail, Constraint, DbError, DbErrorKind, Index,
-        PartitionLink, RelationId, RelationKind, RelationStats,
+        Availability, CatalogList, CatalogObjectKind, ColumnDetail, Constraint, DbError,
+        DbErrorKind, Engine, Index, PartitionLink, RelationId, RelationKind, RelationStats,
     },
     error::{AppError, ErrorKind},
     state::{AppState, Lookup, checked_profile},
@@ -85,6 +85,7 @@ struct IndexesTemplate {
     links: RelationLinks,
     indexes: Vec<IndexView>,
     statistics: Vec<StatisticView>,
+    count_href: String,
     truncated: bool,
 }
 struct IndexView {
@@ -127,7 +128,8 @@ struct SchemaItem {
 struct RelationTreeTemplate {
     grouped: bool,
     branch: bool,
-    groups: Vec<RelationGroup>,
+    view_count: usize,
+    has_views: bool,
     schema: String,
     objects_href: String,
     relations: Vec<RelationItem>,
@@ -135,14 +137,8 @@ struct RelationTreeTemplate {
     /// The bounded catalog list was cut off; tell the user even when rows exist.
     truncated: bool,
     next_href: String,
-    details: bool,
     can_manage: bool,
     profile: String,
-}
-struct RelationGroup {
-    name: &'static str,
-    count: usize,
-    is_view: bool,
 }
 struct RelationItem {
     name: String,
@@ -219,10 +215,30 @@ pub(super) fn relation_links(id: &RelationId, profile: Option<&str>) -> Relation
 fn metadata_response<T: Template>(view: T) -> Result<Response, AppError> {
     tree_response(view)
 }
-fn statistic_views(stats: &RelationStats) -> Vec<StatisticView> {
+fn statistic_views(
+    stats: &RelationStats,
+    engine: Engine,
+    partition_total: bool,
+) -> Vec<StatisticView> {
     let relation_kind = match &stats.relation_kind {
         Availability::Available(kind) => format!("{kind:?}"),
         Availability::Unavailable => "Unavailable".into(),
+    };
+    let postgres = engine == Engine::PostgreSql;
+    let bytes = |value: &Availability<u64>| match value {
+        Availability::Available(value) => format!("{value} bytes"),
+        Availability::Unavailable => "Unavailable".to_string(),
+    };
+    let storage_note = |postgres_note: &str| {
+        if partition_total {
+            format!(
+                "{postgres_note} across visible local leaf partitions. Foreign storage excluded."
+            )
+        } else if postgres {
+            format!("{postgres_note} as measured by PostgreSQL.")
+        } else {
+            "Engine-reported storage when available".to_string()
+        }
     };
     vec![
         StatisticView {
@@ -233,25 +249,49 @@ fn statistic_views(stats: &RelationStats) -> Vec<StatisticView> {
         StatisticView {
             name: "Estimated rows".into(),
             value: availability(&stats.estimated_rows),
-            meaning: "Engine-reported estimate; not an exact COUNT(*)".into(),
+            meaning: "Planner estimate. It can lag behind inserts and deletes.".into(),
         },
         StatisticView {
             name: "Table data size".into(),
-            value: availability(&stats.table_bytes),
-            meaning: "Engine-reported bytes when available; may be approximate or stale".into(),
+            value: bytes(&stats.table_bytes),
+            meaning: storage_note("Allocated table and TOAST storage"),
         },
         StatisticView {
             name: "Index size".into(),
-            value: availability(&stats.index_bytes),
-            meaning: "Engine-reported bytes when available; may be approximate or stale".into(),
+            value: bytes(&stats.index_bytes),
+            meaning: storage_note("Allocated index storage"),
         },
         StatisticView {
             name: "Total size".into(),
-            value: availability(&stats.total_bytes),
-            meaning: "Engine-reported combined bytes when available".into(),
+            value: bytes(&stats.total_bytes),
+            meaning: storage_note("Allocated storage, including indexes and TOAST"),
         },
     ]
 }
+
+fn exact_count_location(
+    id: &RelationId,
+    profile: Option<&str>,
+    kind: &Availability<RelationKind>,
+    engine: Engine,
+) -> String {
+    if matches!(
+        (engine, kind),
+        (
+            Engine::PostgreSql,
+            Availability::Available(
+                RelationKind::Table
+                    | RelationKind::PartitionedTable
+                    | RelationKind::MaterializedView
+            )
+        ) | (Engine::Sqlite, Availability::Available(RelationKind::Table))
+    ) {
+        relation_url("count", id, profile)
+    } else {
+        String::new()
+    }
+}
+
 fn tree_response<T: Template>(view: T) -> Result<Response, AppError> {
     let body = view.render().map_err(|_| AppError::template())?;
     let mut response = Html(body).into_response();
@@ -555,31 +595,34 @@ pub async fn schemas(
         .items
         .into_iter()
         .filter(|schema| auth.0.can_see_schema(&pid, &schema.name))
-        .map(|schema| SchemaItem {
-            href: format!(
-                "/catalog/relations?schema={}{}",
-                url_arg(&schema.name),
-                profile_arg(profile)
-            ),
-            summary: summaries.get(&schema.name).map_or_else(String::new, |s| {
-                let tables = if s.tables == 1 {
-                    "1 table".to_string()
-                } else {
-                    format!("{} tables", s.tables)
-                };
-                match s.bytes {
-                    Some(bytes) => format!("{tables} · {}", human_bytes(bytes)),
-                    None => tables,
-                }
-            }),
-            tables: summaries
+        .map(|schema| {
+            let summary = summaries
                 .get(&schema.name)
-                .map_or(-1, |s| i64::from(s.tables)),
-            bytes: summaries
-                .get(&schema.name)
-                .and_then(|s| s.bytes)
-                .map_or(-1, |b| i64::try_from(b).unwrap_or(i64::MAX)),
-            name: schema.name,
+                .filter(|_| auth.0.allows_wide(Action::View, &pid, Some(&schema.name)));
+            SchemaItem {
+                href: format!(
+                    "/catalog/relations?schema={}{}",
+                    url_arg(&schema.name),
+                    profile_arg(profile)
+                ),
+                summary: summary.map_or_else(String::new, |s| {
+                    let tables = if s.tables == 1 {
+                        "1 table".to_string()
+                    } else {
+                        format!("{} tables", s.tables)
+                    };
+                    match (s.tables, s.bytes) {
+                        (0, Some(bytes)) => human_bytes(bytes),
+                        (_, Some(bytes)) => format!("{tables} · {}", human_bytes(bytes)),
+                        (_, None) => tables,
+                    }
+                }),
+                tables: summary.map_or(-1, |s| i64::from(s.tables)),
+                bytes: summary
+                    .and_then(|s| s.bytes)
+                    .map_or(-1, |b| i64::try_from(b).unwrap_or(i64::MAX)),
+                name: schema.name,
+            }
         })
         .collect();
     let schemas_empty = schemas.is_empty();
@@ -594,10 +637,16 @@ pub async fn schemas(
             .is_some_and(|engine| engine == crate::db::types::Engine::PostgreSql);
     tree_response(SchemaTreeTemplate {
         new_schema,
-        overview_href: format!(
-            "/catalog/overview?{}",
-            profile_arg(profile).trim_start_matches('&')
-        ),
+        overview_href: if c.supports(crate::db::types::Capability::StorageSizes)
+            && auth.0.allows_wide(Action::View, &pid, None)
+        {
+            format!(
+                "/catalog/overview?{}",
+                profile_arg(profile).trim_start_matches('&')
+            )
+        } else {
+            String::new()
+        },
         schemas,
         details,
         can_manage,
@@ -771,30 +820,29 @@ pub async fn relations(
     tree_response(RelationTreeTemplate {
         grouped,
         branch,
-        groups: [
-            RelationGroup {
-                name: "Tables",
-                count: total - view_count,
-                is_view: false,
-            },
-            RelationGroup {
-                name: "Views",
-                count: view_count,
-                is_view: true,
-            },
-        ]
-        .into_iter()
-        .filter(|group| {
-            relations
-                .iter()
-                .any(|relation| relation.is_view == group.is_view)
-        })
-        .collect(),
-        objects_href: format!(
-            "/catalog/objects?schema={}{}",
-            url_arg(&schema),
-            profile_arg(profile)
-        ),
+        view_count,
+        has_views: relations.iter().any(|relation| relation.is_view),
+        objects_href: if grouped
+            && !branch
+            && needle.is_none()
+            && auth.0.allows_wide(Action::View, &pid, Some(&schema))
+            && [
+                crate::db::types::Capability::Routines,
+                crate::db::types::Capability::Sequences,
+                crate::db::types::Capability::UserTypes,
+                crate::db::types::Capability::Triggers,
+            ]
+            .into_iter()
+            .any(|capability| adapter.supports(capability))
+        {
+            format!(
+                "/catalog/objects?schema={}{}",
+                url_arg(&schema),
+                profile_arg(profile)
+            )
+        } else {
+            String::new()
+        },
         schema: schema.clone(),
         relations,
         truncated,
@@ -819,7 +867,6 @@ pub async fn relations(
         } else {
             String::new()
         },
-        details,
         can_manage,
         profile: pid,
         note: if truncated {
@@ -1089,11 +1136,22 @@ pub async fn indexes(
     )
     .await?;
     let c = catalog(&state, profile)?;
-    let (entries, statistics) =
+    let (entries, mut stats) =
         tokio::try_join!(c.list_indexes(&id), c.relation_statistics(&id)).map_err(err)?;
+    let mut partition_total = false;
+    if stats.relation_kind == Availability::Available(RelationKind::PartitionedTable)
+        && auth.0.allows_wide(Action::View, &pid, None)
+        && let Ok(Some(size)) = c.partition_storage(&id).await
+    {
+        stats.table_bytes = Availability::Available(size.table_bytes);
+        stats.index_bytes = Availability::Available(size.index_bytes);
+        stats.total_bytes = Availability::Available(size.total_bytes);
+        partition_total = true;
+    }
     let truncated = entries.truncated;
     let indexes = entries.items.into_iter().map(index_view).collect();
-    let mut statistics = statistic_views(&statistics);
+    let count_href = exact_count_location(&id, profile, &stats.relation_kind, c.engine());
+    let mut statistics = statistic_views(&stats, c.engine(), partition_total);
     statistics.push(referenced_by(&c, &id, &auth, &pid).await);
     metadata_response(IndexesTemplate {
         active: "indexes",
@@ -1101,9 +1159,51 @@ pub async fn indexes(
         links: relation_links(&id, profile),
         indexes,
         statistics,
+        count_href,
         truncated,
     })
 }
+
+pub async fn exact_count(
+    State(state): State<AppState>,
+    auth: Auth,
+    Query(query): Query<RelationQuery>,
+) -> Result<Response, AppError> {
+    let id = RelationId {
+        namespace: checked_query_name(query.schema)?,
+        name: checked_query_name(query.relation)?,
+    };
+    let profile = checked_profile(query.profile)?;
+    let pid = state.effective_profile(profile.as_deref());
+    auth.authorize(
+        &state,
+        Action::View,
+        &Resource::relation(&pid, &id.namespace, &id.name),
+    )
+    .await?;
+    let message = match catalog(&state, profile.as_deref())?
+        .exact_row_count(&id)
+        .await
+    {
+        Ok(rows) => {
+            let noun = if rows == 1 { "row" } else { "rows" };
+            format!("{rows} visible {noun} at the time of the count")
+        }
+        Err(error) if error.kind == DbErrorKind::TimedOut => {
+            "Counting timed out. Try again.".into()
+        }
+        Err(error) if error.kind == DbErrorKind::Unsupported => {
+            "Exact counting is unavailable for this relation.".into()
+        }
+        Err(error) => return Err(err(error)),
+    };
+    let mut response = Html(message).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(response)
+}
+
 pub async fn stats(
     State(state): State<AppState>,
     auth: Auth,
@@ -1122,16 +1222,15 @@ pub async fn stats(
         &Resource::relation(&pid, &id.namespace, &id.name),
     )
     .await?;
-    let s = catalog(&state, profile)?
-        .relation_statistics(&id)
-        .await
-        .map_err(err)?;
+    let catalog = catalog(&state, profile)?;
+    let s = catalog.relation_statistics(&id).await.map_err(err)?;
     metadata_response(IndexesTemplate {
         active: "indexes",
         title: format!("Indexes and storage · {}.{}", id.namespace, id.name),
         links: relation_links(&id, profile),
         indexes: Vec::new(),
-        statistics: statistic_views(&s),
+        statistics: statistic_views(&s, catalog.engine(), false),
+        count_href: exact_count_location(&id, profile, &s.relation_kind, catalog.engine()),
         truncated: false,
     })
 }
@@ -1289,17 +1388,6 @@ pub async fn overview(
     })
 }
 
-fn kind_code(kind: crate::db::types::CatalogObjectKind) -> &'static str {
-    use crate::db::types::CatalogObjectKind as K;
-    match kind {
-        K::Function => "function",
-        K::Procedure => "procedure",
-        K::Sequence => "sequence",
-        K::UserType => "type",
-        K::Trigger => "trigger",
-    }
-}
-
 fn kind_group(code: &str) -> &'static str {
     match code {
         "function" => "Functions",
@@ -1327,7 +1415,7 @@ struct ObjectTreeTemplate {
     truncated: bool,
 }
 
-/// Advanced explorer: metadata objects of a schema, grouped by kind, for the sidebar.
+/// Metadata objects available to the current principal, grouped by kind for the sidebar.
 /// Engines without these objects return an empty fragment rather than an error.
 pub async fn objects(
     State(state): State<AppState>,
@@ -1343,7 +1431,7 @@ pub async fn objects(
         return Err(AppError::new(ErrorKind::Forbidden));
     }
     let entries = match catalog(&state, profile.as_deref())?
-        .list_advanced(&schema)
+        .list_object_names(&schema)
         .await
     {
         Ok(entries) => entries,
@@ -1364,7 +1452,7 @@ pub async fn objects(
         })
         .collect();
     for object in entries.items {
-        let code = kind_code(object.kind);
+        let code = object.kind.code();
         let Some(group) = groups.iter_mut().find(|g| g.label == kind_group(code)) else {
             continue;
         };
@@ -1408,11 +1496,20 @@ pub async fn object(
     Query(query): Query<ObjectQuery>,
 ) -> Result<Response, AppError> {
     let schema = checked_query_name(query.schema)?;
-    let name = checked_query_name(query.name)?;
-    let kind = ["function", "procedure", "sequence", "type", "trigger"]
-        .into_iter()
-        .find(|code| *code == query.kind)
-        .ok_or(AppError::new(ErrorKind::InvalidInput))?;
+    let name = query.name;
+    if name.is_empty() || name.len() > 4096 || name.chars().any(char::is_control) {
+        return Err(AppError::new(ErrorKind::InvalidInput));
+    }
+    let kind = [
+        CatalogObjectKind::Function,
+        CatalogObjectKind::Procedure,
+        CatalogObjectKind::Sequence,
+        CatalogObjectKind::UserType,
+        CatalogObjectKind::Trigger,
+    ]
+    .into_iter()
+    .find(|kind| kind.code() == query.kind)
+    .ok_or(AppError::new(ErrorKind::InvalidInput))?;
     let profile = checked_profile(query.profile)?;
     let pid = state.effective_profile(profile.as_deref());
     if !auth.0.allows_wide(Action::View, &pid, Some(&schema)) {
@@ -1420,19 +1517,15 @@ pub async fn object(
             .await;
         return Err(AppError::new(ErrorKind::Forbidden));
     }
-    let entries = catalog(&state, profile.as_deref())?
-        .list_advanced(&schema)
+    let found = catalog(&state, profile.as_deref())?
+        .describe_object(&schema, kind, &name)
         .await
-        .map_err(err)?;
-    let found = entries
-        .items
-        .into_iter()
-        .find(|o| kind_code(o.kind) == kind && o.name == name)
+        .map_err(err)?
         .ok_or(AppError::new(ErrorKind::InvalidInput))?;
     tree_response(ObjectPageTemplate {
         schema,
         name: found.name,
-        kind,
+        kind: kind.code(),
         definition: match found.definition {
             Availability::Available(text) => text,
             Availability::Unavailable => "Definition unavailable.".into(),

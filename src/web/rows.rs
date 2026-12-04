@@ -7,8 +7,8 @@ use crate::{
 use askama::Template;
 use axum::{
     extract::{RawQuery, State},
-    http::{HeaderValue, header},
-    response::{Html, IntoResponse, Response},
+    http::{HeaderMap, HeaderValue, header},
+    response::{Html, IntoResponse, Redirect, Response},
 };
 #[derive(Clone)]
 struct Header {
@@ -21,6 +21,8 @@ struct Header {
     is_descending: bool,
     sortable: bool,
     numeric: bool,
+    enum_value: bool,
+    foreign_key: bool,
     pk: bool,
     nullable: bool,
     /// Must be supplied when inserting (no default, not nullable).
@@ -65,8 +67,11 @@ struct PageTemplate {
     relation_name: String,
     headers: Vec<Header>,
     rows: Vec<DisplayRow>,
+    virtual_rows: bool,
     previous_url: String,
+    previous_location: String,
     next_url: String,
+    next_location: String,
     page_number: u32,
     sizes: Vec<SizeOption>,
     export_view_csv: String,
@@ -393,6 +398,11 @@ fn link(nav: &Navigation, page: u32, cursor: Option<&str>, sort: Option<SortSpec
     }
     format!("/catalog/data?{}", q.finish())
 }
+fn shell_location(fragment: &str) -> String {
+    fragment
+        .strip_prefix("/catalog/data")
+        .map_or_else(String::new, |query| format!("/{query}"))
+}
 /// Bounded server-side export links; the export route re-validates every parameter.
 fn export_link(nav: &Navigation, format: &str, scope: &str, page: u32) -> String {
     let mut q = url::form_urlencoded::Serializer::new(String::new());
@@ -444,6 +454,7 @@ pub async fn data(
     State(state): State<AppState>,
     auth: crate::web::auth::Auth,
     RawQuery(raw): RawQuery,
+    request_headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let query = DataQuery::from_raw(raw.as_deref())?;
     let nav = parse(query)?;
@@ -454,17 +465,37 @@ pub async fn data(
         &crate::auth::Resource::relation(&pid, &nav.id.namespace, &nav.id.name),
     )
     .await?;
+    if !request_headers.contains_key("hx-request")
+        && request_headers
+            .get("sec-fetch-dest")
+            .is_some_and(|value| value == "document")
+    {
+        // Following a fragment URL in the address bar must still load the explorer shell.
+        let fragment = link(
+            &nav,
+            nav.options.page,
+            nav.options.cursor.as_deref(),
+            nav.options.sort.clone(),
+        );
+        let mut response = Redirect::to(&shell_location(&fragment)).into_response();
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return Ok(response);
+    }
     let catalog = state.adapter(nav.profile.as_deref())?;
     let page = catalog
         .fetch_rows(&nav.id, nav.options.clone())
         .await
         .map_err(classified)?;
-    let headers =
+    let mut headers =
         page.columns
             .iter()
             .map(|c| Header {
                 name: c.name.clone(),
                 native_type: c.native_type.clone(),
+                enum_value: false,
+                foreign_key: false,
                 sortable: catalog.sort_supported(&c.native_type),
                 numeric: value_class(&c.native_type) == "numeric",
                 pk: c.primary_key,
@@ -586,6 +617,10 @@ pub async fn data(
                 candidate != &target || candidate_column != &target_column
             });
         }
+    }
+    for header in &mut headers {
+        header.enum_value = enum_columns.contains(&header.name);
+        header.foreign_key = fk_targets.contains_key(&header.name);
     }
     let has_spatial = page.columns.iter().any(|column| {
         let native = column.native_type.to_ascii_lowercase();
@@ -766,8 +801,11 @@ pub async fn data(
         export_zip_1,
         export_zip_2,
         headers,
+        virtual_rows: rendered.len() > 250,
         rows: rendered,
+        previous_location: shell_location(&previous_url),
         previous_url,
+        next_location: shell_location(&next_url),
         next_url,
         page_number: page.page.saturating_add(1),
         sizes,
