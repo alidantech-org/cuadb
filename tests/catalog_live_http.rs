@@ -67,7 +67,7 @@ async fn live_relation_search_handles_unicode_case_and_empty_results() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(!none.contains("hx-get") && none.contains("Filtered by name"));
+    assert!(!none.contains("hx-get") && none.contains("No visible relations match"));
     let (_, kinds) = fetch(&url, "/catalog/relations?schema=cuadb_fixture").await;
     for expected in ["accounts", "orders", "events", "paging"] {
         assert!(kinds.contains(expected), "{expected}");
@@ -100,5 +100,26 @@ async fn live_overview_and_metadata_objects_render_without_inline_code() {
         "/catalog/object?schema=cuadb_fixture&kind=function&name=%00",
     ] {
         assert!(fetch(&url, bad).await.0.is_client_error(), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn live_grouped_tree_nests_partitions_but_search_can_find_them() {
+    let Some(url) = url() else { return };
+    let (status, root) = fetch(&url, "/catalog/relations?schema=cuadb_fixture&group=1").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(root.contains("data-group=\"Tables\"") && root.contains("data-group=\"Views\""));
+    assert!(
+        root.contains("Materialized view") && root.contains("aria-label=\"Partitions of events\"")
+    );
+    assert!(!root.contains("data-relation-name=\"events_2026\""));
+    for query in ["parent=events", "q=events_2026&group=1"] {
+        let (status, html) = fetch(
+            &url,
+            &format!("/catalog/relations?schema=cuadb_fixture&{query}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains("data-relation-name=\"events_2026\""));
     }
 }

@@ -946,6 +946,84 @@ impl DatabaseAdapter for PgCatalog {
     ) -> Result<CatalogList<PartitionLink>, DbError> {
         PgCatalog::list_partitions(self, id).await
     }
+    async fn partition_parents(&self, namespace: &str) -> Result<Vec<PartitionLink>, DbError> {
+        let rows = self
+            .bounded(
+                sqlx::query(
+                    r#"SELECT pn.nspname::text AS parent_schema, p.relname::text AS parent_name,
+                              c.relname::text AS child_name
+                       FROM pg_catalog.pg_inherits i
+                       JOIN pg_catalog.pg_class c ON c.oid = i.inhrelid
+                       JOIN pg_catalog.pg_namespace cn ON cn.oid = c.relnamespace
+                       JOIN pg_catalog.pg_class p ON p.oid = i.inhparent
+                       JOIN pg_catalog.pg_namespace pn ON pn.oid = p.relnamespace
+                       WHERE cn.nspname = $1 AND c.relispartition
+                         AND pg_catalog.has_schema_privilege(cn.oid, 'USAGE')
+                         AND pg_catalog.has_schema_privilege(pn.oid, 'USAGE')
+                         AND pg_catalog.has_table_privilege(c.oid, 'SELECT')
+                         AND pg_catalog.has_table_privilege(p.oid, 'SELECT')"#,
+                )
+                .bind(namespace)
+                .fetch_all(&self.pool),
+            )
+            .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(PartitionLink {
+                    parent: RelationId {
+                        namespace: get(row, "parent_schema")?,
+                        name: get(row, "parent_name")?,
+                    },
+                    child: RelationId {
+                        namespace: namespace.to_string(),
+                        name: get(row, "child_name")?,
+                    },
+                    bound: None,
+                })
+            })
+            .collect()
+    }
+
+    async fn partition_children(
+        &self,
+        parent: &RelationId,
+    ) -> Result<CatalogList<Relation>, DbError> {
+        const MAX_CHILDREN: i64 = 5000;
+        let oid = self.relation_oid(parent).await?;
+        let rows = self
+            .bounded(
+                sqlx::query(
+                    r#"SELECT cn.nspname::text AS schema, c.relname::text AS name, c.relkind::text AS kind
+                       FROM pg_catalog.pg_inherits i
+                       JOIN pg_catalog.pg_class c ON c.oid = i.inhrelid
+                       JOIN pg_catalog.pg_namespace cn ON cn.oid = c.relnamespace
+                       WHERE i.inhparent::bigint = $1 AND c.relispartition
+                         AND pg_catalog.has_schema_privilege(cn.oid, 'USAGE')
+                         AND pg_catalog.has_table_privilege(c.oid, 'SELECT')
+                       ORDER BY cn.nspname COLLATE "C", c.relname COLLATE "C" LIMIT $2"#,
+                )
+                .bind(oid)
+                .bind(MAX_CHILDREN + 1)
+                .fetch_all(&self.pool),
+            )
+            .await?;
+        Ok(capped(
+            rows.iter()
+                .map(|row| {
+                    let kind: String = get(row, "kind")?;
+                    Ok(Relation {
+                        id: RelationId {
+                            namespace: get(row, "schema")?,
+                            name: get(row, "name")?,
+                        },
+                        kind: supported(&kind, true)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, DbError>>()?,
+            MAX_CHILDREN,
+        ))
+    }
+
     async fn list_advanced(&self, namespace: &str) -> Result<CatalogList<CatalogObject>, DbError> {
         PgCatalog::list_advanced(self, namespace).await
     }

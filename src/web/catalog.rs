@@ -11,7 +11,7 @@ use crate::{
     auth::{Action, Resource},
     db::types::{
         Availability, CatalogList, ColumnDetail, Constraint, DbError, DbErrorKind, Index,
-        PartitionLink, RelationId, RelationStats,
+        PartitionLink, RelationId, RelationKind, RelationStats,
     },
     error::{AppError, ErrorKind},
     state::{AppState, Lookup, checked_profile},
@@ -126,8 +126,8 @@ struct SchemaItem {
 #[template(path = "components/relation_tree.html")]
 struct RelationTreeTemplate {
     grouped: bool,
-    table_count: usize,
-    view_count: usize,
+    branch: bool,
+    groups: Vec<RelationGroup>,
     schema: String,
     objects_href: String,
     relations: Vec<RelationItem>,
@@ -139,12 +139,19 @@ struct RelationTreeTemplate {
     can_manage: bool,
     profile: String,
 }
+struct RelationGroup {
+    name: &'static str,
+    count: usize,
+    is_view: bool,
+}
 struct RelationItem {
     name: String,
     schema: String,
     kind: String,
     href: String,
     cols_href: String,
+    partitions_href: String,
+    label: String,
     is_view: bool,
     /// `~9 rows`, empty when the engine has no estimate.
     rows_label: String,
@@ -415,8 +422,10 @@ pub struct SchemaQuery {
     q: Option<String>,
     /// Trusted connection profile id; absent means the default profile.
     profile: Option<String>,
-    /// Advanced explorer: group tables and views under headings.
+    /// Group tables and views under headings.
     group: Option<String>,
+    /// Fetch the direct partitions of this relation in the requested schema.
+    parent: Option<String>,
     offset: Option<usize>,
     limit: Option<usize>,
     /// Load estimated row and size metadata after relation names are visible.
@@ -625,8 +634,40 @@ pub async fn relations(
         None => None,
     };
     let adapter = catalog(&state, profile)?;
-    let entries = adapter.list_relations(&schema).await.map_err(err)?;
-    let details = query.details.unwrap_or(false);
+    let grouped = query.group.as_deref() == Some("1");
+    let parent = query.parent.map(checked_query_name).transpose()?;
+    let branch = parent.is_some();
+    let entries = if let Some(parent) = &parent {
+        let resource = Resource::relation(&pid, &schema, parent);
+        auth.authorize(&state, Action::View, &resource).await?;
+        adapter
+            .partition_children(&RelationId {
+                namespace: schema.clone(),
+                name: parent.clone(),
+            })
+            .await
+            .map_err(err)?
+    } else {
+        adapter.list_relations(&schema).await.map_err(err)?
+    };
+    let nested = if grouped && !branch && needle.is_none() {
+        adapter
+            .partition_parents(&schema)
+            .await
+            .map_err(err)?
+            .into_iter()
+            .filter(|link| {
+                auth.0.allows(
+                    Action::View,
+                    &Resource::relation(&pid, &link.parent.namespace, &link.parent.name),
+                )
+            })
+            .map(|link| link.child.name)
+            .collect::<std::collections::HashSet<_>>()
+    } else {
+        std::collections::HashSet::new()
+    };
+    let details = query.details.unwrap_or(false) && !branch;
     let sizes: std::collections::HashMap<String, crate::db::types::RelationSize> = if details {
         adapter
             .relation_sizes(&schema)
@@ -640,10 +681,11 @@ pub async fn relations(
         .items
         .into_iter()
         .filter(|relation| {
-            auth.0.allows(
-                Action::View,
-                &Resource::relation(&pid, &schema, &relation.id.name),
-            )
+            !nested.contains(&relation.id.name)
+                && auth.0.allows(
+                    Action::View,
+                    &Resource::relation(&pid, &relation.id.namespace, &relation.id.name),
+                )
         })
         .filter_map(|relation| {
             let score = needle.as_ref().and_then(|n| {
@@ -657,6 +699,15 @@ pub async fn relations(
             .then_with(|| a.id.name.to_lowercase().cmp(&b.id.name.to_lowercase()))
     });
     let total = matches.len();
+    let view_count = matches
+        .iter()
+        .filter(|(_, relation)| {
+            matches!(
+                relation.kind,
+                RelationKind::View | RelationKind::MaterializedView
+            )
+        })
+        .count();
     let offset = query.offset.unwrap_or(0).min(total);
     let limit = query.limit.unwrap_or(200).clamp(1, 500);
     let next_offset = (offset + limit).min(total);
@@ -667,11 +718,36 @@ pub async fn relations(
         .take(limit)
         .map(|(_, relation)| {
             let relation_size = sizes.get(&relation.id.name);
-            let kind = format!("{:?}", relation.kind);
+            let partitions_href = if relation.kind == RelationKind::PartitionedTable {
+                format!(
+                    "/catalog/relations?schema={}&parent={}{}",
+                    url_arg(&relation.id.namespace),
+                    url_arg(&relation.id.name),
+                    profile_arg(profile)
+                )
+            } else {
+                String::new()
+            };
+            let kind = match relation.kind {
+                RelationKind::PartitionedTable => "Partitioned table".into(),
+                RelationKind::MaterializedView => "Materialized view".into(),
+                RelationKind::ForeignTable if branch => "Foreign partition".into(),
+                RelationKind::ForeignTable => "Foreign table".into(),
+                kind => format!("{kind:?}"),
+            };
             RelationItem {
                 name: relation.id.name.clone(),
                 schema: relation.id.namespace.clone(),
-                is_view: kind.contains("View"),
+                is_view: matches!(
+                    relation.kind,
+                    RelationKind::View | RelationKind::MaterializedView
+                ),
+                label: if branch && relation.id.namespace != schema {
+                    format!("{}.{}", relation.id.namespace, relation.id.name)
+                } else {
+                    relation.id.name.clone()
+                },
+                partitions_href,
                 kind,
                 href: relation_url("data", &relation.id, profile),
                 cols_href: relation_url("columns", &relation.id, profile),
@@ -688,15 +764,32 @@ pub async fn relations(
             }
         })
         .collect::<Vec<_>>();
-    let view_count = relations.iter().filter(|r| r.is_view).count();
     let can_manage = auth.0.allows_wide(Action::Sql, &pid, None)
         && state
             .workspace_for(profile)
             .is_some_and(|workspace| workspace.writable());
     tree_response(RelationTreeTemplate {
-        grouped: query.group.as_deref() == Some("1"),
-        table_count: relations.len() - view_count,
-        view_count,
+        grouped,
+        branch,
+        groups: [
+            RelationGroup {
+                name: "Tables",
+                count: total - view_count,
+                is_view: false,
+            },
+            RelationGroup {
+                name: "Views",
+                count: view_count,
+                is_view: true,
+            },
+        ]
+        .into_iter()
+        .filter(|group| {
+            relations
+                .iter()
+                .any(|relation| relation.is_view == group.is_view)
+        })
+        .collect(),
         objects_href: format!(
             "/catalog/objects?schema={}{}",
             url_arg(&schema),
@@ -713,8 +806,11 @@ pub async fn relations(
             if let Some(needle) = needle.as_deref() {
                 q.append_pair("q", needle);
             }
-            if query.group.as_deref() == Some("1") {
+            if grouped {
                 q.append_pair("group", "1");
+            }
+            if let Some(parent) = &parent {
+                q.append_pair("parent", parent);
             }
             if let Some(profile) = profile {
                 q.append_pair("profile", profile);
@@ -728,8 +824,10 @@ pub async fn relations(
         profile: pid,
         note: if truncated {
             "Only SELECT-visible relations are listed; the bounded list (and any search over it) is incomplete.".into()
+        } else if branch {
+            "No partitions are visible for this table.".into()
         } else if needle.is_some() {
-            "Filtered by name among SELECT-visible relations.".into()
+            "No visible relations match this search.".into()
         } else {
             "Only relations with SELECT privilege are listed.".into()
         },

@@ -6897,3 +6897,42 @@ table.mini td.nul {
 #catalog-panel[data-density='roomy'] {
   --rh: 34px;
 }
+
+/* Dedicated partition disclosure keeps opening the relation and previewing columns available. */
+.partition-toggle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 24px;
+  color: var(--mu);
+  z-index: 1;
+}
+.partition-toggle[aria-expanded='true'] .ch {
+  transform: rotate(90deg);
+}
+#tree .partition-parent > a.row {
+  padding-left: 18px;
+}
+html:not(.exm) #tree .partition-parent > .cv {
+  left: 16px;
+}
+html:not(.exm) #tree .partition-parent > a.row {
+  padding-left: 34px;
+}
+#tree.selmode .partition-parent > .partition-toggle {
+  left: 20px;
+}
+#tree.selmode .partition-parent > a.row {
+  padding-left: 38px;
+}
+.partition-children {
+  margin-left: 11px;
+  padding-left: 8px;
+  border-left: 1px solid var(--bd);
+}
+.relation-kind {
+  font-size: 10px;
+}

@@ -180,9 +180,6 @@ document.addEventListener('htmx:configRequest', (event) => {
   ) {
     setParam(detail.parameters, 'profile', String(win.cuadbProfile).split('~')[0] ?? '');
   }
-  if (path.startsWith('/catalog/relations') && S.mode === 'advanced') {
-    setParam(detail.parameters, 'group', '1');
-  }
   if (/^\/(sql\/(execute|cancel)|tx\/begin)/.test(path) && win.cuadbProfile) {
     setParam(detail.parameters, 'profile', win.cuadbProfile);
   }
@@ -1543,7 +1540,7 @@ function applyTreeView() {
       holder?.after(box);
     }
     loaded.forEach((sch) => {
-      sch.querySelectorAll('.relw').forEach((node) => {
+      sch.querySelectorAll('.relw:not(.partition-children .relw)').forEach((node) => {
         const rel = /** @type {HTMLElement} */ (node);
         if (!rel.querySelector('.sq')) {
           const q = document.createElement('span');
@@ -1569,8 +1566,12 @@ function applyTreeView() {
       fetchInto(`/catalog/schemas${profile}`, '#tree', 'innerHTML');
       return;
     }
-    tree.querySelectorAll('.sub').forEach((sub) => {
-      if (sub.querySelector(':scope > .relw')) sortChildren(sub, '.relw', S.tsort, S.tdir, relName);
+    tree.querySelectorAll('.sub, .partition-children').forEach((sub) => {
+      if (sub.querySelector(':scope > .relw')) {
+        sortChildren(sub, '.relw', S.tsort, S.tdir, relName);
+        const more = sub.querySelector(':scope > .rel-more');
+        if (more) sub.append(more);
+      }
     });
   }
 }
@@ -1591,7 +1592,12 @@ function treeAction(/** @type {string} */ action) {
   });
   $$('#tree .grp').forEach((g) => g.classList.toggle('o', action === 'expand'));
   $$('#tree .relw').forEach((r) => {
-    if (action === 'collapse') r.classList.remove('o');
+    if (action === 'collapse') {
+      r.classList.remove('o');
+      r.querySelector(':scope > .partition-toggle[aria-expanded="true"]')?.dispatchEvent(
+        new MouseEvent('click', { bubbles: true }),
+      );
+    }
   });
   syncSidebarUrl();
 }
@@ -1740,11 +1746,80 @@ function searchServerTree() {
       url.searchParams.set('limit', '200');
       if (needle) url.searchParams.set('q', needle);
       else url.searchParams.delete('q');
-      if (S.mode === 'advanced') url.searchParams.set('group', '1');
+      if (S.tgroup) url.searchParams.set('group', '1');
       loadSchemaRelations(schema, `${url.pathname}${url.search}`, true);
     }
   }, 120);
 }
+async function loadPartitionPage(
+  /** @type {HTMLElement} */ branch,
+  /** @type {string} */ url,
+  /** @type {HTMLButtonElement | null} */ more = null,
+) {
+  if (branch.dataset.loading === '1') return;
+  branch.dataset.loading = '1';
+  branch.setAttribute('aria-busy', 'true');
+  const message = document.createElement('div');
+  message.className = 'note';
+  message.setAttribute('role', 'status');
+  message.textContent = 'Loading partitions…';
+  branch.querySelector(':scope > .partition-message')?.remove();
+  message.classList.add('partition-message');
+  branch.append(message);
+  if (more) more.disabled = true;
+  try {
+    const response = await fetch(url, { headers: { accept: 'text/html' } });
+    if (!response.ok) throw new Error('Could not load partitions');
+    const fragment = document.createElement('template');
+    fragment.innerHTML = await response.text();
+    const first = fragment.content.querySelector('a.row');
+    const hadFocus = document.activeElement === more;
+    more?.remove();
+    message.remove();
+    branch.append(fragment.content);
+    branch.dataset.loaded = '1';
+    win.htmx?.process(branch);
+    decorateIcons(branch);
+    applyTreeView();
+    selectActiveTable();
+    if (hadFocus && first instanceof HTMLElement) first.focus();
+  } catch {
+    message.textContent = 'Partitions could not be loaded. ';
+    if (more) more.disabled = false;
+    else {
+      const retry = document.createElement('button');
+      retry.className = 'btn';
+      retry.type = 'button';
+      retry.dataset.partitionsMore = url;
+      retry.textContent = 'Retry';
+      message.append(retry);
+    }
+  } finally {
+    branch.dataset.loading = '0';
+    branch.removeAttribute('aria-busy');
+  }
+}
+
+function mergeSchemaGroups(/** @type {HTMLElement} */ target) {
+  const groups = new Map();
+  target.querySelectorAll(':scope > .grp[data-group]').forEach((group) => {
+    const name = group.getAttribute('data-group');
+    const existing = groups.get(name);
+    if (existing) {
+      existing
+        .querySelector(':scope > .sub')
+        ?.append(...Array.from(group.querySelector(':scope > .sub')?.children ?? []));
+      group.remove();
+    } else groups.set(name, group);
+  });
+  const tables = groups.get('Tables');
+  const views = groups.get('Views');
+  if (tables && views && tables.nextElementSibling !== views) tables.after(views);
+  Array.from(target.querySelectorAll(':scope > .objs'))
+    .slice(1)
+    .forEach((el) => el.remove());
+}
+
 function loadSchemaRelations(
   /** @type {Element} */ schema,
   /** @type {string} */ requestUrl,
@@ -1767,7 +1842,7 @@ function loadSchemaRelations(
     sub.replaceChildren(loading);
   }
   const url = new URL(requestUrl, location.origin);
-  if (S.mode === 'advanced') url.searchParams.set('group', '1');
+  if (S.tgroup) url.searchParams.set('group', '1');
   const finalUrl = `${url.pathname}${url.search}`;
   sub.dataset.requestUrl = finalUrl;
   const target = `#tree .sch[data-schema-name="${CSS.escape(sch?.dataset.schemaName ?? '')}"] .sub`;
@@ -2168,6 +2243,29 @@ document.addEventListener('click', async (event) => {
     return;
   }
 
+  const partitionToggle = target.closest('#tree [data-partitions]');
+  if (partitionToggle instanceof HTMLButtonElement) {
+    const branch = partitionToggle.parentElement?.querySelector(':scope > .partition-children');
+    if (branch instanceof HTMLElement) {
+      branch.hidden = !branch.hidden;
+      partitionToggle.setAttribute('aria-expanded', String(!branch.hidden));
+      if (!branch.hidden && branch.dataset.loaded !== '1')
+        void loadPartitionPage(branch, partitionToggle.dataset.partitions ?? '');
+    }
+    return;
+  }
+  const partitionMore = target.closest('#tree [data-partitions-more]');
+  if (partitionMore instanceof HTMLButtonElement) {
+    const branch = partitionMore.closest('.partition-children');
+    if (branch instanceof HTMLElement)
+      void loadPartitionPage(
+        branch,
+        partitionMore.dataset.partitionsMore ?? '',
+        partitionMore.closest('.partition-message') ? null : partitionMore,
+      );
+    return;
+  }
+
   const groupBtn = target.closest('#tree [data-g]');
   if (groupBtn) {
     const holder = groupBtn.closest('.grp');
@@ -2442,7 +2540,7 @@ document.addEventListener('input', (event) => {
 /** Visible, focusable rows of the sidebar tree, in order. */
 function treeItems() {
   return /** @type {HTMLElement[]} */ (
-    Array.from(document.querySelectorAll('#tree .sh, #tree a.row')).filter(
+    Array.from(document.querySelectorAll('#tree .sh, #tree a.row, #tree .partition-toggle')).filter(
       (el) => el instanceof HTMLElement && el.offsetParent !== null,
     )
   );
@@ -2462,7 +2560,7 @@ document.addEventListener('keydown', (event) => {
       }
       return;
     }
-    const current = here.closest('#tree .sh, #tree a.row');
+    const current = here.closest('#tree .sh, #tree a.row, #tree .partition-toggle');
     const index = items.findIndex((el) => el === current);
     const item = items[event.key === 'ArrowDown' ? index + 1 : index - 1];
     event.preventDefault();
@@ -2632,6 +2730,7 @@ document.addEventListener('htmx:afterSwap', (event) => {
       const subTarget = /** @type {HTMLElement} */ (event.target);
       subTarget.dataset.loading = '0';
       subTarget.dataset.loaded = '1';
+      mergeSchemaGroups(subTarget);
       const more = Array.from(subTarget.querySelectorAll('[data-load-relations]'));
       more.slice(0, -1).forEach((button) => button.remove());
       filterTree();

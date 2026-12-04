@@ -473,7 +473,7 @@ async fn many_relations_load_in_pages_and_search_covers_the_full_catalog() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("table_199"));
     assert!(!body.contains("table_200"));
-    assert!(body.contains("Load more tables"));
+    assert!(body.contains("Load more relations"));
     let (_, body) = get(
         Mode::Healthy,
         "/catalog/relations?schema=big&offset=200&limit=200",

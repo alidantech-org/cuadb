@@ -81,6 +81,17 @@ pub trait DatabaseAdapter: Send + Sync {
     ) -> Result<CatalogList<PartitionLink>, DbError> {
         self.partitions(relation).await
     }
+    /// Visible immediate parent links for partitions whose schema is being listed.
+    async fn partition_parents(&self, _namespace: &str) -> Result<Vec<PartitionLink>, DbError> {
+        Ok(Vec::new())
+    }
+    /// Direct partitions, including children in another namespace.
+    async fn partition_children(
+        &self,
+        _parent: &RelationId,
+    ) -> Result<CatalogList<Relation>, DbError> {
+        Err(DbError::new(super::types::DbErrorKind::Unsupported))
+    }
     async fn list_advanced(&self, namespace: &str) -> Result<CatalogList<CatalogObject>, DbError> {
         self.advanced_objects(namespace).await
     }
