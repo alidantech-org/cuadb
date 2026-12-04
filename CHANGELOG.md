@@ -2,6 +2,19 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/) and [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.1.1] - 2026-12-04
+
+### Added
+- Appearance presets, workspace styling controls, and syntax-highlighted PostgreSQL function and procedure definitions.
+- Exact row counts on demand and clearer PostgreSQL storage figures.
+
+### Improved
+- The explorer puts tables directly under each schema, nests partitions under their parent, and separates views and other PostgreSQL objects.
+- Wide table pages render visible rows in a bounded grid and keep their styles during rapid pagination.
+- The workspace restores the last connection and database, including when the database is temporarily offline, and preloads available database names.
+- The SQL workspace adds persistent drafts and tabs, selection execution, and clearer query results. The records grid remembers column settings.
+- The workspace uses solid sidebar colors and slim, translucent scrollbars.
+
 ## [0.1.0] - 2026-11-05
 
 First public release.

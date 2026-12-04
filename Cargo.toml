@@ -1,6 +1,6 @@
 [package]
 name = "cuadb"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "A local-first database explorer and SQL workspace for PostgreSQL and SQLite, in one binary with a browser UI"
 license = "MIT"
