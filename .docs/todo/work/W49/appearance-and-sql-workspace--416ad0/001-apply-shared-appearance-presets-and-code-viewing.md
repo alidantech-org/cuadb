@@ -1,5 +1,5 @@
 ---
-{id: TSK-99E1285D2F13,name: Apply shared appearance presets and code viewing,type: task,status: completed,priority: medium,created_at: 2026-12-04T03:10:46.821Z,updated_at: 2026-12-04T03:24:28.464Z,order: 1024,extra: {status_history: [{from: planned,to: in-progress,at: 2026-12-04T03:10:47.062Z},{from: in-progress,to: completed,at: 2026-12-04T03:24:28.464Z}],tracking: {segments: [{base_ref: refs/tracking/TSK-99E1285D2F13/1796353847066-start,started_at: 2026-12-04T03:10:47.127Z,end_ref: refs/tracking/TSK-99E1285D2F13/1796354668468-end,ended_at: 2026-12-04T03:24:28.464Z,summary: {files: 12,insertions: 813,deletions: 97}}]}}}
+{id: TSK-99E1285D2F13,name: Apply shared appearance presets and code viewing,type: task,status: completed,priority: medium,created_at: 2026-12-04T03:10:46.821Z,updated_at: 2026-12-04T03:40:03.225Z,order: 1024,extra: {status_history: [{from: planned,to: in-progress,at: 2026-12-04T03:10:47.062Z},{from: in-progress,to: completed,at: 2026-12-04T03:24:28.464Z},{from: completed,to: in-progress,at: 2026-12-04T03:37:07.935Z},{from: in-progress,to: completed,at: 2026-12-04T03:40:03.225Z}],tracking: {segments: [{base_ref: refs/tracking/TSK-99E1285D2F13/1796353847066-start,started_at: 2026-12-04T03:10:47.127Z,end_ref: refs/tracking/TSK-99E1285D2F13/1796354668468-end,ended_at: 2026-12-04T03:24:28.464Z,summary: {files: 12,insertions: 813,deletions: 97}},{base_ref: refs/tracking/TSK-99E1285D2F13/1796355427945-start,started_at: 2026-12-04T03:37:08.000Z,end_ref: refs/tracking/TSK-99E1285D2F13/1796355603228-end,ended_at: 2026-12-04T03:40:03.226Z,summary: {files: 5,insertions: 48,deletions: 389}}]}}}
 ---
 
 # Apply shared appearance presets and code viewing
@@ -23,3 +23,7 @@ CuaDB already supports browser-scoped style settings, palette and icon choices, 
 ### 2026-12-04T03:24:28.118Z · PETER IRUNGU
 
 Chromium checked Linen, Ink, Aurora Glass, and High contrast at 1440x900, 1280x800, and 390x844 with the real 1,000-row PostgreSQL fixture. No document overflow and under 120 mounted rows at each viewport. Verified the routine viewer and formatted display. The glass preset blurs overlays and tints the editor and grid surfaces.
+
+### 2026-12-04T03:40:02.999Z · PETER IRUNGU
+
+Made the sidebar solid in all presets and standardized native custom scrollbars across the workspace. Verified the default, Thin and System settings in Chromium with desktop and mobile-size viewports, including horizontal thumb drag and the windowed 1,000-row fixture. Asset build, repository checks and Rust build passed.

@@ -43,8 +43,6 @@
     hideEmpty: false,
     contrast: 'normal',
     surface: 'soft',
-    sidebarTint: '#16756e',
-    sidebarEnd: '#5c4ba6',
     glass: '82',
     scrollbars: 'themed',
     dataFont: 'mono',
@@ -120,14 +118,6 @@
     r.dataset.scrollbars = ['themed', 'thin', 'system'].includes(S.scrollbars)
       ? S.scrollbars
       : 'themed';
-    r.style.setProperty(
-      '--sidebar-tint',
-      /^#[0-9a-f]{6}$/i.test(S.sidebarTint) ? S.sidebarTint : DEF.sidebarTint,
-    );
-    r.style.setProperty(
-      '--sidebar-end',
-      /^#[0-9a-f]{6}$/i.test(S.sidebarEnd) ? S.sidebarEnd : DEF.sidebarEnd,
-    );
     r.style.setProperty(
       '--glass-solid',
       ['72', '82', '92'].includes(S.glass) ? S.glass + '%' : '82%',

@@ -232,7 +232,6 @@ aside {
   flex: 1;
   overflow: auto;
   padding: 0 6px 10px;
-  scrollbar-width: thin;
 }
 .sh {
   display: flex;
@@ -366,7 +365,6 @@ main {
   border-bottom: 1px solid var(--bd);
   overflow: auto;
   flex: none;
-  scrollbar-width: none;
 }
 .tab {
   display: flex;
@@ -860,46 +858,6 @@ tr.sel td {
   }
   #insp {
     top: 0;
-  }
-}
-.gw,
-#tree,
-#insp {
-  --sb: transparent;
-}
-.gw:hover,
-#tree:hover,
-#insp:hover {
-  --sb: color-mix(in srgb, var(--mu) 40%, transparent);
-}
-.gw::-webkit-scrollbar,
-#tree::-webkit-scrollbar,
-#insp::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-.gw::-webkit-scrollbar-track,
-#tree::-webkit-scrollbar-track,
-#insp::-webkit-scrollbar-track,
-.gw::-webkit-scrollbar-corner {
-  background: transparent;
-}
-.gw::-webkit-scrollbar-thumb,
-#tree::-webkit-scrollbar-thumb,
-#insp::-webkit-scrollbar-thumb {
-  background: var(--sb);
-  border-radius: 6px;
-  transition: background 0.2s;
-}
-.gw::-webkit-scrollbar-thumb:hover {
-  background: var(--mu);
-}
-@supports (-moz-appearance: none) {
-  .gw,
-  #tree,
-  #insp {
-    scrollbar-width: thin;
-    scrollbar-color: var(--sb) transparent;
   }
 }
 
@@ -2340,7 +2298,6 @@ a.row.picked {
   width: min(340px, calc(100vw - 16px));
   max-height: min(60vh, 520px);
   overflow: auto;
-  scrollbar-width: thin;
   z-index: 60;
 }
 .opop {
@@ -2403,22 +2360,6 @@ a.row.picked {
 #exppop,
 .sheet {
   max-width: calc(100vw - 16px);
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-#cpop:hover,
-#cpop:focus-within,
-#dpop:hover,
-#dpop:focus-within,
-#spop:hover,
-#spop:focus-within,
-#colpop:hover,
-#colpop:focus-within,
-#exppop:hover,
-#exppop:focus-within,
-.sheet:hover,
-.sheet:focus-within {
-  scrollbar-color: color-mix(in srgb, var(--mu) 48%, transparent) transparent;
 }
 #colpop {
   width: min(360px, calc(100vw - 20px));
@@ -2539,99 +2480,9 @@ th[aria-sort='descending'] a.sortlink::after {
   content: '↓';
   color: var(--ac);
 }
-.gw,
-#tree,
-#insp,
-#colpop,
-#exppop,
-#cpop,
-#dpop,
-#spop {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-.gw:hover,
-.gw:focus-within,
-#tree:hover,
-#tree:focus-within,
-#insp:hover,
-#insp:focus-within,
-#colpop:hover,
-#colpop:focus-within,
-#exppop:hover,
-#exppop:focus-within,
-#cpop:hover,
-#cpop:focus-within,
-#dpop:hover,
-#dpop:focus-within,
-#spop:hover,
-#spop:focus-within {
-  scrollbar-color: color-mix(in srgb, var(--mu) 48%, transparent) transparent;
-}
-.gw::-webkit-scrollbar,
-#tree::-webkit-scrollbar,
-#insp::-webkit-scrollbar,
-#colpop::-webkit-scrollbar,
-#exppop::-webkit-scrollbar,
-#cpop::-webkit-scrollbar,
-#dpop::-webkit-scrollbar,
-#spop::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
-}
-.gw::-webkit-scrollbar-track,
-#tree::-webkit-scrollbar-track,
-#insp::-webkit-scrollbar-track,
-#colpop::-webkit-scrollbar-track,
-#exppop::-webkit-scrollbar-track,
-#cpop::-webkit-scrollbar-track,
-#dpop::-webkit-scrollbar-track,
-#spop::-webkit-scrollbar-track {
-  background: transparent;
-}
-.gw::-webkit-scrollbar-thumb,
-#tree::-webkit-scrollbar-thumb,
-#insp::-webkit-scrollbar-thumb,
-#colpop::-webkit-scrollbar-thumb,
-#exppop::-webkit-scrollbar-thumb,
-#cpop::-webkit-scrollbar-thumb,
-#dpop::-webkit-scrollbar-thumb,
-#spop::-webkit-scrollbar-thumb {
-  background: transparent;
-  border-radius: var(--rad);
-}
-.gw:hover::-webkit-scrollbar-thumb,
-.gw:focus-within::-webkit-scrollbar-thumb,
-#tree:hover::-webkit-scrollbar-thumb,
-#tree:focus-within::-webkit-scrollbar-thumb,
-#insp:hover::-webkit-scrollbar-thumb,
-#insp:focus-within::-webkit-scrollbar-thumb,
-#colpop:hover::-webkit-scrollbar-thumb,
-#colpop:focus-within::-webkit-scrollbar-thumb,
-#exppop:hover::-webkit-scrollbar-thumb,
-#exppop:focus-within::-webkit-scrollbar-thumb,
-#cpop:hover::-webkit-scrollbar-thumb,
-#cpop:focus-within::-webkit-scrollbar-thumb,
-#dpop:hover::-webkit-scrollbar-thumb,
-#dpop:focus-within::-webkit-scrollbar-thumb,
-#spop:hover::-webkit-scrollbar-thumb,
-#spop:focus-within::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--mu) 48%, transparent);
-}
 html.square * {
   border-radius: 0 !important;
 }
-html.square .gw::-webkit-scrollbar-thumb,
-html.square #tree::-webkit-scrollbar-thumb,
-html.square #insp::-webkit-scrollbar-thumb,
-html.square #colpop::-webkit-scrollbar-thumb,
-html.square #exppop::-webkit-scrollbar-thumb,
-html.square #cpop::-webkit-scrollbar-thumb,
-html.square #dpop::-webkit-scrollbar-thumb,
-html.square #spop::-webkit-scrollbar-thumb {
-  border-radius: 0;
-}
-
 /* ---- flat tree and sorting ---- */
 .flat .sch > .sh.fo,
 .flat .sch > .sub .note {
@@ -2721,18 +2572,6 @@ html.square #spop::-webkit-scrollbar-thumb {
 .dlg-b {
   overflow: auto;
   padding: 14px 20px 20px;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--mu) 45%, transparent) transparent;
-}
-.dlg-b::-webkit-scrollbar {
-  width: 6px;
-}
-.dlg-b::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--mu) 45%, transparent);
-  border-radius: 6px;
-}
-.dlg-b::-webkit-scrollbar-track {
-  background: transparent;
 }
 .spane h3 {
   margin: 0 0 6px;
@@ -3343,7 +3182,6 @@ kbd {
   padding: 6px 10px 0;
   border-bottom: 1px solid var(--bd);
   overflow-x: auto;
-  scrollbar-width: none;
 }
 .oa-tab {
   position: relative;
@@ -3696,50 +3534,6 @@ th .hico[data-k='fk'] {
   border-color: var(--ac);
 }
 
-/* ---- overlay horizontal scrollbar (VS Code style) ---- */
-.wrap > .gw {
-  scrollbar-width: auto;
-  scrollbar-color: auto;
-}
-.wrap > .gw::-webkit-scrollbar:horizontal {
-  display: none;
-  height: 0;
-}
-.hs-wrap {
-  position: relative;
-}
-.hbar {
-  position: absolute;
-  left: 0;
-  right: 10px;
-  bottom: 0;
-  height: 14px;
-  z-index: 6;
-  opacity: 0;
-  transition: opacity 0.15s;
-  pointer-events: none;
-}
-.hbar[hidden] {
-  display: none;
-}
-.hs-wrap:hover .hbar,
-.hbar.drag {
-  opacity: 1;
-  pointer-events: auto;
-}
-.hthumb {
-  position: absolute;
-  top: 2px;
-  height: 10px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--mu) 50%, transparent);
-  cursor: grab;
-}
-.hthumb:hover,
-.hbar.drag .hthumb {
-  background: color-mix(in srgb, var(--mu) 75%, transparent);
-}
-
 /* ---- connection indicator: green when verified, amber while checking, red when not ---- */
 .dot.pend {
   background: #d9a53b;
@@ -3908,25 +3702,13 @@ th .hico,
   height: auto;
   max-height: min(72vh, 560px);
   overflow: hidden;
-  scrollbar-width: none;
 }
 #fpop .fp-list {
   flex: 0 1 auto;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--mu) 45%, transparent) transparent;
 }
-#fpop .fp-list::-webkit-scrollbar {
-  width: 8px;
-  height: 0;
-}
-#fpop .fp-list::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--mu) 45%, transparent);
-  border-radius: 4px;
-}
-
 /* ---- the row sheet: flat (no shadow), typed fields, name left and type right ---- */
 #insp,
 #insp.sheet,
@@ -4101,7 +3883,6 @@ th .hico,
   white-space: pre-wrap;
   max-height: 240px;
   overflow: auto;
-  scrollbar-width: thin;
 }
 .kvtext:is(pre) {
   font-family: inherit;
@@ -4874,7 +4655,6 @@ select.cs-native {
   border: 1px solid var(--bd);
   border-radius: calc(var(--rad) + 3px);
   box-shadow: var(--sh);
-  scrollbar-width: thin;
 }
 .cs-opt {
   display: flex;
@@ -5582,7 +5362,6 @@ button.on {
   min-height: 0;
   overflow: auto;
   background: var(--sf);
-  scrollbar-width: thin;
 }
 .sqlempty {
   display: flex;
@@ -5790,7 +5569,6 @@ table.stats td.n {
   flex: 1;
   overflow: auto;
   padding: 10px 12px 14px;
-  scrollbar-width: thin;
 }
 .sh-sec {
   margin: 12px 0 6px;
@@ -6083,7 +5861,6 @@ html:not(.ai-on) [data-ai-table] {
   height: 30px;
   background: color-mix(in srgb, var(--sf2) 55%, var(--sf));
   border-bottom: 1px solid var(--bd);
-  scrollbar-width: none;
 }
 .sql-otabs[hidden],
 .sql-osum[hidden] {
@@ -6251,7 +6028,6 @@ html:not(.ai-on) [data-ai-table] {
   min-height: 0;
   overflow: auto;
   padding: 10px 10px 4px;
-  scrollbar-width: thin;
 }
 .ai-row {
   display: flex;
@@ -7002,9 +6778,6 @@ html:not(.exm) #tree .partition-parent:has(> .tree-more) > a.row {
 #catalog-panel .wrap > .gw {
   contain: inline-size;
 }
-#catalog-panel .wrap:has(> .hbar:not([hidden])) > .gw {
-  margin-bottom: 14px;
-}
 #catalog-panel > .bar,
 #catalog-panel > .foot {
   flex: none;
@@ -7069,48 +6842,58 @@ html:not(.exm) #tree .partition-parent:has(> .tree-more) > a.row {
   }
 }
 
-/* Shared workspace appearance and native scroll controls. */
+/* The browser owns scrolling. One set of custom styles covers both axes and nested panels. */
 :root {
-  --scroll-thumb: color-mix(in srgb, var(--tx) 64%, var(--sf));
-  --scroll-track: var(--sf);
-  --sidebar-tint: #16756e;
-  --sidebar-end: #5c4ba6;
+  --scroll-thumb: color-mix(in srgb, var(--tx) 58%, var(--sf));
+  --scroll-hover: color-mix(in srgb, var(--tx) 76%, var(--sf));
+  --scroll-track: var(--sf2);
+  --scroll-size: 10px;
+  --scroll-inset: 2px;
   --glass-solid: 82%;
 }
-:root:not([data-scrollbars='system'])
-  :is(#tree, .gw, #insp, .pop, .dlg, .spane, .sqlo, .sqlsheet, textarea, pre, main, .mc) {
-  scrollbar-color: var(--scroll-thumb) var(--scroll-track);
-  scrollbar-width: auto;
+:root[data-scrollbars='thin'] {
+  --scroll-size: 7px;
+  --scroll-inset: 1px;
 }
-:root[data-scrollbars='thin']
-  :is(#tree, .gw, #insp, .pop, .dlg, .spane, .sqlo, .sqlsheet, textarea, pre, main, .mc) {
-  scrollbar-width: thin;
+@media (forced-colors: none) {
+  :root:not([data-scrollbars='system']),
+  :root:not([data-scrollbars='system']) * {
+    scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+  }
+  :root[data-scrollbars='thin'],
+  :root[data-scrollbars='thin'] * {
+    scrollbar-width: thin;
+  }
+  @supports selector(::-webkit-scrollbar) {
+    :root:not([data-scrollbars='system']),
+    :root:not([data-scrollbars='system']) * {
+      scrollbar-color: auto;
+      scrollbar-width: auto;
+    }
+    :root:not([data-scrollbars='system']) ::-webkit-scrollbar {
+      width: var(--scroll-size);
+      height: var(--scroll-size);
+    }
+    :root:not([data-scrollbars='system']) ::-webkit-scrollbar-track,
+    :root:not([data-scrollbars='system']) ::-webkit-scrollbar-corner {
+      background: var(--scroll-track);
+    }
+    :root:not([data-scrollbars='system']) ::-webkit-scrollbar-thumb {
+      background: var(--scroll-thumb);
+      background-clip: padding-box;
+      border: var(--scroll-inset) solid transparent;
+      border-radius: var(--rad);
+    }
+    :root:not([data-scrollbars='system']) ::-webkit-scrollbar-thumb:hover {
+      background-color: var(--scroll-hover);
+    }
+  }
 }
-:root[data-scrollbars='system']
-  :is(#tree, .gw, #insp, .pop, .dlg, .spane, .sqlo, .sqlsheet, textarea, pre, main, .mc) {
-  scrollbar-color: auto;
-  scrollbar-width: auto;
-}
-:root:not([data-contrast='high']) #side {
-  background: linear-gradient(
-    158deg,
-    color-mix(in srgb, var(--sidebar-tint) 15%, var(--sf)),
-    color-mix(in srgb, var(--sidebar-end) 12%, var(--sf)) 76%
-  );
+#side {
+  background: var(--sf);
 }
 :root[data-surface='full-glass'] .app {
-  background:
-    radial-gradient(
-      ellipse at 12% 6%,
-      color-mix(in srgb, var(--sidebar-tint) 35%, var(--bg)),
-      transparent 66%
-    ),
-    radial-gradient(
-      ellipse at 90% 65%,
-      color-mix(in srgb, var(--sidebar-end) 32%, var(--bg)),
-      transparent 74%
-    ),
-    var(--bg);
+  background: var(--bg);
 }
 :root[data-surface='full-glass'] :is(.app main, #catalog-panel .gw, #sqled, #sqlout) {
   background: color-mix(in srgb, var(--sf) var(--glass-solid), transparent);
@@ -7270,27 +7053,4 @@ html:not(.exm) #tree .partition-parent:has(> .tree-more) > a.row {
 }
 .sqlp .opane .notice {
   border-inline-start: 3px solid var(--wr);
-}
-
-:root[data-scrollbars='system'] .wrap > .gw::-webkit-scrollbar:horizontal {
-  display: revert;
-  height: revert;
-}
-:root[data-scrollbars='system'] .hbar {
-  display: none;
-}
-:root[data-scrollbars='system'] #catalog-panel .wrap > .gw {
-  margin-bottom: 0;
-}
-@media (forced-colors: active) {
-  .hbar {
-    display: none;
-  }
-  .wrap > .gw::-webkit-scrollbar:horizontal {
-    display: revert;
-    height: revert;
-  }
-  #catalog-panel .wrap > .gw {
-    margin-bottom: 0;
-  }
 }

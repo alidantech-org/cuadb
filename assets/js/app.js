@@ -675,10 +675,6 @@ function syncSettingsIn(/** @type {HTMLElement | null} */ pop) {
     const btn = /** @type {HTMLElement} */ (node);
     btn.classList.toggle('on', S.accent === (btn.dataset.ac ?? ''));
   });
-  pop.querySelectorAll('input[data-appearance-color]').forEach((control) => {
-    if (control instanceof HTMLInputElement)
-      control.value = S[control.dataset.appearanceColor ?? ''];
-  });
   const color = /** @type {HTMLInputElement | null} */ (pop.querySelector('[data-cc]'));
   if (color) color.value = S.accent || '#0e7c86';
   const reset = /** @type {HTMLButtonElement | null} */ (document.getElementById('rst'));
@@ -2916,11 +2912,6 @@ document.addEventListener('change', (event) => {
     return;
   }
   const field = event.target;
-  if (field instanceof HTMLInputElement && field.dataset.appearanceColor) {
-    S[field.dataset.appearanceColor] = field.value;
-    applyPrefs();
-    return;
-  }
   if (field instanceof HTMLInputElement && field.hasAttribute('data-column-pin')) {
     const panel = document.getElementById('catalog-panel');
     if (panel && S.remember) {
@@ -5174,76 +5165,6 @@ document.addEventListener('change', (event) => {
   if (event.target instanceof Element && event.target.closest('#fpop')) applyFilters();
 });
 
-/* overlay horizontal scrollbar (shows on hover, takes no layout space) */
-function initHScroll(/** @type {ParentNode} */ root = document) {
-  root.querySelectorAll('.wrap > .gw').forEach((node) => {
-    const gw = /** @type {HTMLElement} */ (node);
-    const wrap = gw.parentElement;
-    if (!wrap || gw.dataset.hs) return;
-    gw.dataset.hs = '1';
-    wrap.classList.add('hs-wrap');
-    const bar = document.createElement('div');
-    bar.className = 'hbar';
-    const thumb = document.createElement('div');
-    thumb.className = 'hthumb';
-    bar.append(thumb);
-    wrap.append(bar);
-    const update = () => {
-      const overflow = gw.scrollWidth - gw.clientWidth;
-      bar.hidden = overflow <= 1;
-      if (bar.hidden) return;
-      const track = bar.clientWidth;
-      const size = Math.max(36, (gw.clientWidth / gw.scrollWidth) * track);
-      const left = (gw.scrollLeft / overflow) * (track - size);
-      thumb.style.width = `${size}px`;
-      thumb.style.transform = `translateX(${left}px)`;
-    };
-    let lastLeft = gw.scrollLeft;
-    gw.addEventListener(
-      'scroll',
-      () => {
-        if (gw.scrollLeft === lastLeft) return;
-        lastLeft = gw.scrollLeft;
-        update();
-      },
-      { passive: true },
-    );
-    if (typeof ResizeObserver !== 'undefined') {
-      const observer = new ResizeObserver(update);
-      observer.observe(gw);
-      const table = gw.querySelector('table');
-      if (table) observer.observe(table);
-    }
-    thumb.addEventListener('pointerdown', (event) => {
-      event.preventDefault();
-      thumb.setPointerCapture(event.pointerId);
-      bar.classList.add('drag');
-      const startX = event.clientX;
-      const startLeft = gw.scrollLeft;
-      const ratio =
-        (gw.scrollWidth - gw.clientWidth) / Math.max(1, bar.clientWidth - thumb.offsetWidth);
-      const move = (/** @type {PointerEvent} */ e) => {
-        gw.scrollLeft = startLeft + (e.clientX - startX) * ratio;
-      };
-      const stop = () => {
-        bar.classList.remove('drag');
-        thumb.removeEventListener('pointermove', move);
-        thumb.removeEventListener('pointerup', stop);
-        thumb.removeEventListener('pointercancel', stop);
-      };
-      thumb.addEventListener('pointermove', move);
-      thumb.addEventListener('pointerup', stop);
-      thumb.addEventListener('pointercancel', stop);
-    });
-    bar.addEventListener('pointerdown', (event) => {
-      if (event.target !== bar) return;
-      const rect = thumb.getBoundingClientRect();
-      gw.scrollLeft += event.clientX < rect.left ? -gw.clientWidth * 0.8 : gw.clientWidth * 0.8;
-    });
-    update();
-  });
-}
-
 /* SQL runner output: copy text, CSV/JSON, and copyable errors */
 function tableText(
   /** @type {HTMLTableElement} */ table,
@@ -5343,17 +5264,10 @@ document.addEventListener('htmx:afterSwap', (event) => {
   const target = event.target;
   if (target instanceof Element && (target.id === 'sqlout' || target.id === 'oa-out'))
     decorateSqlOutput(target);
-  if (target instanceof Element) {
-    formatDates(target);
-    initHScroll(target);
-  }
-});
-document.addEventListener('htmx:afterSettle', (event) => {
-  if (event.target instanceof Element) initHScroll(event.target);
+  if (target instanceof Element) formatDates(target);
 });
 gridReady = true;
 decorateGrid(document);
-initHScroll(document);
 
 /* real connection checks: the dot and database name reflect what is actually connected */
 let connTimer = 0;
@@ -8033,7 +7947,6 @@ function selectPane(/** @type {number} */ index) {
   decorateGrid(pane);
   formatDates(pane);
   formatNumbers(pane);
-  initHScroll(pane);
   updateOutputSummary(pane);
   setSqlView(pane.dataset.pv ?? 'table');
 }
