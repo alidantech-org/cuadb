@@ -6844,24 +6844,22 @@ html:not(.exm) #tree .partition-parent:has(> .tree-more) > a.row {
 
 /* The browser owns scrolling. One set of custom styles covers both axes and nested panels. */
 :root {
-  --scroll-thumb: color-mix(in srgb, var(--tx) 58%, var(--sf));
-  --scroll-hover: color-mix(in srgb, var(--tx) 76%, var(--sf));
-  --scroll-track: var(--sf2);
-  --scroll-size: 10px;
-  --scroll-inset: 2px;
+  --scroll-thumb: color-mix(in srgb, var(--tx) 22%, transparent);
+  --scroll-hover: color-mix(in srgb, var(--tx) 52%, transparent);
+  --scroll-size: 6px;
   --glass-solid: 82%;
 }
 :root[data-scrollbars='thin'] {
-  --scroll-size: 7px;
-  --scroll-inset: 1px;
+  --scroll-size: 4px;
+}
+:root[data-contrast='high'] {
+  --scroll-thumb: color-mix(in srgb, var(--tx) 72%, transparent);
+  --scroll-hover: var(--tx);
 }
 @media (forced-colors: none) {
   :root:not([data-scrollbars='system']),
   :root:not([data-scrollbars='system']) * {
-    scrollbar-color: var(--scroll-thumb) var(--scroll-track);
-  }
-  :root[data-scrollbars='thin'],
-  :root[data-scrollbars='thin'] * {
+    scrollbar-color: var(--scroll-thumb) transparent;
     scrollbar-width: thin;
   }
   @supports selector(::-webkit-scrollbar) {
@@ -6870,21 +6868,26 @@ html:not(.exm) #tree .partition-parent:has(> .tree-more) > a.row {
       scrollbar-color: auto;
       scrollbar-width: auto;
     }
+    :root:not([data-scrollbars='system'])::-webkit-scrollbar,
     :root:not([data-scrollbars='system']) ::-webkit-scrollbar {
       width: var(--scroll-size);
       height: var(--scroll-size);
     }
+    :root:not([data-scrollbars='system'])::-webkit-scrollbar-track,
+    :root:not([data-scrollbars='system'])::-webkit-scrollbar-corner,
     :root:not([data-scrollbars='system']) ::-webkit-scrollbar-track,
     :root:not([data-scrollbars='system']) ::-webkit-scrollbar-corner {
-      background: var(--scroll-track);
+      background: transparent;
     }
+    :root:not([data-scrollbars='system'])::-webkit-scrollbar-thumb,
     :root:not([data-scrollbars='system']) ::-webkit-scrollbar-thumb {
-      background: var(--scroll-thumb);
-      background-clip: padding-box;
-      border: var(--scroll-inset) solid transparent;
+      background-color: var(--scroll-thumb);
       border-radius: var(--rad);
     }
-    :root:not([data-scrollbars='system']) ::-webkit-scrollbar-thumb:hover {
+    :root:not([data-scrollbars='system'])::-webkit-scrollbar-thumb:hover,
+    :root:not([data-scrollbars='system'])::-webkit-scrollbar-thumb:active,
+    :root:not([data-scrollbars='system']) ::-webkit-scrollbar-thumb:hover,
+    :root:not([data-scrollbars='system']) ::-webkit-scrollbar-thumb:active {
       background-color: var(--scroll-hover);
     }
   }

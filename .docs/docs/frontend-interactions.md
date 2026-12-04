@@ -83,7 +83,7 @@ Sidebar row counts are planner estimates. The Indexes tab exposes a time-bounded
 
 ## Appearance and SQL workspace update
 
-Appearance settings include the Linen, Ink, Aurora Glass, and High contrast presets. Applying a preset sets the palette, surface, and accent. The sidebar uses a solid palette surface. Further changes to opacity, fonts, icons, density, and scrollbars are saved under the current browser account. Aurora Glass tints the work area, including the SQL editor and grid, while keeping blur on shared overlays. Custom scrollbar styling is shared across both axes and nested panels. The system scrollbar option and high contrast rendering remain available.
+Appearance settings include the Linen, Ink, Aurora Glass, and High contrast presets. Applying a preset sets the palette, surface, and accent. The sidebar uses a solid palette surface. Further changes to opacity, fonts, icons, density, and scrollbars are saved under the current browser account. Aurora Glass tints the work area, including the SQL editor and grid, while keeping blur on shared overlays. Custom scrollbars use slim, translucent thumbs over clear tracks on both axes, so each panel’s background shows through. The system scrollbar option and high contrast rendering remain available.
 
 The profile list returns authorized names before probing the selected connection. The database picker preloads names for the selected PostgreSQL profile and requests optional sizes separately. Reopening the last table is a separate setting from remembering the active connection and database. A temporary restore failure leaves that target selected and offers Retry and Switch.
 
