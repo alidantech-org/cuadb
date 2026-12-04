@@ -2036,12 +2036,18 @@ function formatDates(/** @type {ParentNode} */ root = document) {
 }
 
 /** Successful navigation saves only the catalog coordinates. */
+function derivedDatabase(/** @type {string} */ profile) {
+  const hex = profile.split('~')[1] ?? '';
+  if (!/^(?:[0-9a-f]{2}){1,63}$/.test(hex)) return '';
+  return new TextDecoder().decode(
+    Uint8Array.from(hex.match(/../g) ?? [], (bytes) => parseInt(bytes, 16)),
+  );
+}
 function saveWorkspace(/** @type {string} */ path = '') {
   const url = new URL(path || '/', location.origin);
   const profile = url.searchParams.get('profile') || activeProfile();
-  const derived = profile.includes('~');
   const tab = url.pathname.split('/').pop() ?? '';
-  const connection = { profile: profile.split('~')[0], database: derived ? currentDb.db : '' };
+  const connection = { profile: profile.split('~')[0], database: derivedDatabase(profile) };
   prefs.store('connection', connection);
   if (!S.restore) return;
   prefs.store('last', {
@@ -3390,13 +3396,8 @@ async function restoreLocation(/** @type {boolean} */ initial = false) {
   if (remembered && typeof remembered.profile === 'string') {
     profile = remembered.profile;
     database = typeof remembered.database === 'string' ? remembered.database : '';
-  } else if (profile.includes('~')) {
-    const hex = profile.split('~')[1] ?? '';
-    if (/^(?:[0-9a-f]{2}){1,63}$/.test(hex)) {
-      database = new TextDecoder().decode(
-        Uint8Array.from(hex.match(/../g) ?? [], (bytes) => parseInt(bytes, 16)),
-      );
-    }
+  } else {
+    database = derivedDatabase(profile);
   }
   let canRestoreRelation = true;
   if (database && (initial || profile !== win.cuadbProfile)) {

@@ -25,3 +25,7 @@ Verify the startup path on both desktop and mobile viewport sizes.
 ### 2026-12-04T03:24:28.665Z · PETER IRUNGU
 
 Verified with disposable PostgreSQL in Chromium: remembered database survives with table restore disabled, a simulated temporary failure retains the target, and Retry restores the authorized catalog. Focused profile and SQLite HTTP tests passed. Names and status are fetched independently and optional sizes follow picker names.
+
+### 2026-12-04T03:26:46.655Z · PETER IRUNGU
+
+A final browser run also restarted the CuaDB process and restored the same PostgreSQL database and Indexes view, then verified missing tables, missing profiles, and blocked storage.
