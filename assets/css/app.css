@@ -7187,3 +7187,110 @@ html:not(.exm) #tree .partition-parent:has(> .tree-more) > a.row {
 .source-code .f {
   color: light-dark(#905021, #ffc085);
 }
+
+.sql-drafts,
+.column-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sql-drafts {
+  flex: none;
+  border-bottom: 1px solid var(--bd);
+  padding: 5px 10px;
+  background: var(--sf2);
+}
+#sql-drafts {
+  overflow-x: auto;
+  min-width: 0;
+}
+#sql-drafts button {
+  white-space: nowrap;
+}
+.column-option .pl {
+  flex: 1;
+  min-width: 0;
+}
+.column-pin,
+.column-pin-controls {
+  padding-inline: 6px;
+  white-space: nowrap;
+}
+#catalog-panel .grid .pinned-column {
+  position: sticky;
+  left: 46px;
+  background: var(--sf);
+  box-shadow: 1px 0 var(--bd);
+  z-index: 1;
+}
+.nrn #catalog-panel .grid .pinned-column {
+  left: 0;
+}
+#catalog-panel .grid th.pinned-column {
+  z-index: 4;
+  background: var(--sf2);
+}
+#catalog-panel .grid th.rn {
+  z-index: 5;
+}
+
+.source-scroll {
+  display: flex;
+  overflow: auto;
+}
+.source-view .source-lines {
+  margin: 0;
+  padding: 12px 8px;
+  text-align: right;
+  color: var(--mu);
+  background: var(--sf2);
+  user-select: none;
+}
+.source-scroll :is(.source-lines, .source-code) {
+  line-height: 1.5;
+}
+.source-wrap .source-lines,
+.source-lines:empty {
+  display: none;
+}
+.source-wrap .source-code {
+  min-width: 0;
+}
+
+.rzh:focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: -2px;
+}
+.sqlp :is(.sql-osum, .sql-otabs, .sqlrb) {
+  background: color-mix(in srgb, var(--sf2) 84%, var(--ac));
+  border-color: var(--bd);
+}
+.sqlp .sql-sum {
+  font-variant-numeric: tabular-nums;
+}
+.sqlp .opane .notice {
+  border-inline-start: 3px solid var(--wr);
+}
+
+:root[data-scrollbars='system'] .wrap > .gw::-webkit-scrollbar:horizontal {
+  display: revert;
+  height: revert;
+}
+:root[data-scrollbars='system'] .hbar {
+  display: none;
+}
+:root[data-scrollbars='system'] #catalog-panel .wrap > .gw {
+  margin-bottom: 0;
+}
+@media (forced-colors: active) {
+  .hbar {
+    display: none;
+  }
+  .wrap > .gw::-webkit-scrollbar:horizontal {
+    display: revert;
+    height: revert;
+  }
+  #catalog-panel .wrap > .gw {
+    margin-bottom: 0;
+  }
+}

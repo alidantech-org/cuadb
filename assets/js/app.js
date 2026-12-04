@@ -225,6 +225,16 @@ document.addEventListener('htmx:configRequest', (event) => {
     setParam(detail.parameters, 'profile', win.cuadbProfile);
   }
   if (path.startsWith('/sql/execute')) {
+    const editor = document.getElementById('sql');
+    if (editor instanceof HTMLTextAreaElement && runSqlSelection) {
+      const selected = editor.value.slice(editor.selectionStart, editor.selectionEnd).trim();
+      if (!selected) {
+        event.preventDefault();
+        return;
+      }
+      setParam(detail.parameters, 'sql', selected);
+    }
+    if (editor instanceof HTMLTextAreaElement) setParam(detail.parameters, 'profile', sqlProfile());
     win.cuadbSid = crypto.randomUUID().replaceAll('-', '');
     setParam(detail.parameters, 'statement_id', win.cuadbSid);
     if (win.cuadbTx) setParam(detail.parameters, 'tx', win.cuadbTx);
@@ -517,6 +527,11 @@ function renderDatabasePop() {
 
 /** Switch to another database of the same server through a server-side derived connection. */
 async function useDatabase(/** @type {HTMLElement} */ option) {
+  if (
+    sqlHasDraft() &&
+    !window.confirm('Switch databases? The current drafts will stay in this page.')
+  )
+    return;
   const database = option.dataset.useDb ?? '';
   const base = option.dataset.base ?? '';
   try {
@@ -746,6 +761,34 @@ function openInspector(/** @type {HTMLTableRowElement} */ row) {
       actions.append(button);
     }
   }
+  const rows = gridRows().filter((item) => !item.hidden);
+  const index = rows.indexOf(row);
+  if (index >= 0) {
+    for (const [offset, icon, name] of [
+      [-1, '‹', 'Previous row'],
+      [1, '›', 'Next row'],
+    ]) {
+      const step = Number(offset);
+      const neighbor = rows[index + step];
+      const control = document.createElement('button');
+      control.className = 'btn ico';
+      control.type = 'button';
+      control.textContent = String(icon);
+      control.setAttribute('aria-label', String(name));
+      control.dataset.inspectorStep = String(step);
+      control.disabled = !neighbor;
+      control.addEventListener('click', (event) => {
+        event.stopPropagation();
+        if (!neighbor) return;
+        windowedGrid?.reveal(neighbor);
+        openInspector(neighbor);
+        const nextControl = panel.querySelector(`[data-inspector-step="${step}"]:not(:disabled)`);
+        const focus = nextControl ?? panel.querySelector('[data-close-insp]');
+        if (focus instanceof HTMLElement) focus.focus();
+      });
+      actions.append(control);
+    }
+  }
   actions.append(close);
   title.append(label, actions);
   panel.append(title);
@@ -936,12 +979,41 @@ async function loadFullValue(/** @type {HTMLButtonElement} */ button) {
 
 /* ------------------------------------------------------------ row selection */
 /** The number column doubles as a checkbox: the header's # becomes check-all. */
+let lastRangeRow = /** @type {HTMLTableRowElement | null} */ (null);
 function gridRows() {
   const table = document.querySelector('#catalog-panel table.grid');
   if (windowedGrid && windowedGrid.table === table) return windowedGrid.rows;
   return /** @type {HTMLTableRowElement[]} */ (
     Array.from(table?.querySelectorAll('tbody tr[data-row]') ?? [])
   );
+}
+function toggleRowRange(/** @type {HTMLTableRowElement} */ row, /** @type {boolean} */ range) {
+  const on = !row.classList.contains('ck');
+  const rows = gridRows();
+  const start = lastRangeRow && range ? rows.indexOf(lastRangeRow) : -1;
+  const end = rows.indexOf(row);
+  if (start >= 0 && end >= 0) {
+    for (const item of rows.slice(Math.min(start, end), Math.max(start, end) + 1))
+      if (!item.hidden) setRowChecked(item, on);
+  } else setRowChecked(row, on);
+  lastRangeRow = row;
+  updateSelection();
+}
+function pinGridColumn(/** @type {string} */ value) {
+  const table = document.querySelector('#catalog-panel table.grid');
+  if (!(table instanceof HTMLTableElement)) return;
+  const heads = Array.from(table.tHead?.rows[0]?.cells ?? []);
+  const pinned = value ? heads.findIndex((head) => head.dataset.col === value) : -1;
+  for (const [index, head] of heads.entries())
+    head.classList.toggle('pinned-column', index === pinned);
+  for (const row of gridRows()) {
+    row.querySelector('.pinned-column')?.classList.remove('pinned-column');
+    if (pinned >= 0) row.cells[pinned]?.classList.add('pinned-column');
+  }
+  const radio = Array.from(document.querySelectorAll('input[data-column-pin]')).find(
+    (input) => input instanceof HTMLInputElement && input.value === (pinned >= 0 ? value : ''),
+  );
+  if (radio instanceof HTMLInputElement) radio.checked = true;
 }
 function updateSelection() {
   const table = document.querySelector('#catalog-panel table.grid');
@@ -1466,22 +1538,31 @@ function enhanceTables(/** @type {ParentNode} */ root = document) {
     };
     table.classList.add('fx');
     fit();
-    if (records) initGridWindow(table);
+    if (records) {
+      initGridWindow(table);
+      pinGridColumn(S.remember && prefKey ? (TP[prefKey]?.pin ?? '') : '');
+      lastRangeRow = null;
+    }
     ths.forEach((th, index) => {
       if (th.classList.contains('rn') || th.classList.contains('acts-h')) return;
       const handle = document.createElement('span');
       handle.className = 'rzh';
       handle.setAttribute('role', 'separator');
       handle.setAttribute('aria-orientation', 'vertical');
+      handle.tabIndex = 0;
+      handle.setAttribute('aria-valuemin', '48');
+      handle.setAttribute('aria-valuemax', '900');
       handle.setAttribute('aria-label', `Resize column ${th.textContent?.trim() ?? ''}`);
       th.append(handle);
       const col = cols[index];
       if (!col) return;
+      handle.setAttribute('aria-valuenow', String(parseFloat(col.style.width)));
       let startX = 0;
       let startW = 0;
       let dragging = false;
       const set = (/** @type {number} */ width) => {
         col.style.width = `${Math.max(48, Math.min(900, Math.round(width)))}px`;
+        handle.setAttribute('aria-valuenow', String(parseFloat(col.style.width)));
         fit();
       };
       handle.addEventListener('pointerdown', (event) => {
@@ -1511,6 +1592,14 @@ function enhanceTables(/** @type {ParentNode} */ root = document) {
           });
         }
       };
+      handle.addEventListener('keydown', (event) => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        event.stopPropagation();
+        const step = event.shiftKey ? 32 : 8;
+        set(parseFloat(col.style.width) + (event.key === 'ArrowRight' ? step : -step));
+        stop();
+      });
       handle.addEventListener('pointerup', stop);
       handle.addEventListener('pointercancel', stop);
       handle.addEventListener('click', (event) => event.stopPropagation());
@@ -1608,6 +1697,12 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   if (!(row instanceof HTMLTableRowElement) || !row.dataset.row) return;
+  if (event.key === ' ' && event.shiftKey) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    toggleRowRange(row, true);
+    return;
+  }
   if (vertical) {
     event.preventDefault();
     const visible = gridRows().filter((item) => !item.hidden);
@@ -2413,8 +2508,10 @@ document.addEventListener('click', async (event) => {
       rows.forEach((tr) => setRowChecked(tr, on));
     } else {
       const tr = numberCell.closest('tr');
-      if (tr instanceof HTMLTableRowElement && tr.dataset.row)
-        setRowChecked(tr, !tr.classList.contains('ck'));
+      if (tr instanceof HTMLTableRowElement && tr.dataset.row) {
+        toggleRowRange(tr, event.shiftKey);
+        return;
+      }
     }
     updateSelection();
     return;
@@ -2502,6 +2599,11 @@ document.addEventListener('click', async (event) => {
 
   const profile = target.closest('#cpop [data-switch-profile]');
   if (profile instanceof HTMLElement) {
+    if (
+      sqlHasDraft() &&
+      !window.confirm('Switch connections? The current drafts will stay in this page.')
+    )
+      return;
     event.preventDefault();
     event.stopImmediatePropagation();
     const label = profile.dataset.label ?? 'Connection';
@@ -2703,6 +2805,7 @@ document.addEventListener('click', async (event) => {
     const panel = document.getElementById('catalog-panel');
     if (table && panel) {
       delete TP[tableDisplayKey(panel)];
+      pinGridColumn('');
       restoreTableDisplay(panel);
       windowedGrid?.render();
       prefs.save();
@@ -2810,6 +2913,15 @@ document.addEventListener('change', (event) => {
   if (field instanceof HTMLInputElement && field.dataset.appearanceColor) {
     S[field.dataset.appearanceColor] = field.value;
     applyPrefs();
+    return;
+  }
+  if (field instanceof HTMLInputElement && field.hasAttribute('data-column-pin')) {
+    const panel = document.getElementById('catalog-panel');
+    if (panel && S.remember) {
+      const key = tableDisplayKey(panel);
+      setTablePreference(key, { ...TP[key], pin: field.value });
+    }
+    pinGridColumn(field.value);
     return;
   }
   if (field instanceof HTMLSelectElement && field.matches('[data-size-select]')) {
@@ -3289,6 +3401,8 @@ async function restoreLocation(/** @type {boolean} */ initial = false) {
   let canRestoreRelation = true;
   if (database && (initial || profile !== win.cuadbProfile)) {
     const base = profile.split('~')[0] ?? '';
+    if (initial)
+      fetchInto('/connection/profiles?profile=' + encodeURIComponent(base), '#cpop', 'innerHTML');
     try {
       profile = await requestDatabase(base, database);
     } catch (error) {
@@ -3987,6 +4101,12 @@ function renderDefinition(/** @type {HTMLElement} */ view) {
   const source = original.textContent ?? '';
   const text = view.classList.contains('source-formatted') ? formatSql(source) : source;
   output.innerHTML = highlightSql(text).replace(/\n$/, '');
+  const gutter = view.querySelector('[data-source-lines]');
+  if (gutter)
+    gutter.textContent = text
+      .split('\n')
+      .map((_, index) => index + 1)
+      .join('\n');
   original.hidden = true;
   output.hidden = false;
 }
@@ -4000,26 +4120,35 @@ function syncSqlHighlight() {
   const area = document.getElementById('sql');
   const layer = document.getElementById('sqlhl');
   if (!(area instanceof HTMLTextAreaElement) || !layer) return;
+  const drafts = sqlDrafts.get(sqlProfile());
+  const draft = drafts?.items[drafts.active];
+  if (draft) draft.text = area.value;
   layer.innerHTML = highlightSql(area.value);
   layer.scrollTop = area.scrollTop;
   layer.scrollLeft = area.scrollLeft;
 }
 async function loadSqlHints() {
-  const profile = String(win.cuadbProfile || '');
+  const profile = sqlProfile();
   if (sqlHints && sqlHintsFor === profile) return;
   sqlHintsFor = profile;
   try {
     const response = await fetch(
       `/sql/hints${profile ? `?profile=${encodeURIComponent(profile)}` : ''}`,
     );
-    sqlHints = response.ok ? await response.json() : { tables: [] };
+    const hints = response.ok ? await response.json() : { tables: [] };
+    if (sqlHintsFor !== profile || sqlProfile() !== profile) return;
+    sqlHints = hints;
   } catch {
+    if (sqlHintsFor !== profile || sqlProfile() !== profile) return;
     sqlHints = { tables: [] };
   }
   fillSqlBuilder();
 }
 function sqlQuote(/** @type {string} */ name) {
   return /^[a-z_][a-z0-9_]*$/.test(name) ? name : `"${name.replace(/"/g, '""')}"`;
+}
+function regexLiteral(/** @type {string} */ text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 function sqlCandidates(/** @type {string} */ word, /** @type {string} */ text) {
   const lower = word.toLowerCase();
@@ -4035,9 +4164,10 @@ function sqlCandidates(/** @type {string} */ word, /** @type {string} */ text) {
         for (const c of t.c) pool.push(`${word.slice(0, dot)}.${sqlQuote(c.n)}`);
     }
     // alias.column: find "from <table> alias" in the text
-    const alias = new RegExp(`(?:from|join)\\s+([\\w."]+)\\s+(?:as\\s+)?${owner}\\b`, 'i').exec(
-      text,
-    );
+    const alias = new RegExp(
+      `(?:from|join)\\s+([\\w."]+)\\s+(?:as\\s+)?${regexLiteral(owner)}\\b`,
+      'i',
+    ).exec(text);
     if (alias) {
       const name = (alias[1] ?? '').replace(/"/g, '').split('.').pop()?.toLowerCase();
       for (const t of tables)
@@ -4047,7 +4177,9 @@ function sqlCandidates(/** @type {string} */ word, /** @type {string} */ text) {
   } else {
     pool = [...SQL_KEYWORDS.map((k) => k.toUpperCase())];
     for (const t of tables) pool.push(sqlQuote(t.n), `${sqlQuote(t.s)}.${sqlQuote(t.n)}`);
-    const mentioned = tables.filter((t) => new RegExp(`\\b${t.n}\\b`, 'i').test(text));
+    const mentioned = tables.filter((t) =>
+      new RegExp(`\\b${regexLiteral(t.n)}\\b`, 'i').test(text),
+    );
     for (const t of mentioned.length ? mentioned : tables.slice(0, 20))
       for (const c of t.c) pool.push(sqlQuote(c.n));
   }
@@ -4270,23 +4402,128 @@ function buildSelect() {
   sql += `\nLIMIT ${Number.isFinite(limit) && limit > 0 ? Math.min(limit, 5000) : 100};`;
   return sql;
 }
+/** Drafts live in memory and are keyed by the effective connection, including derived databases. */
+/** @type {Map<string, {active: number, items: {id: number, text: string}[]}>} */
+const sqlDrafts = new Map();
+let nextSqlDraft = 1;
+function sqlProfile() {
+  return (
+    document.querySelector('[data-sql-profile]')?.getAttribute('data-sql-profile') ??
+    activeProfile()
+  );
+}
+function draftSet() {
+  const key = sqlProfile();
+  let entry = sqlDrafts.get(key);
+  if (!entry) {
+    entry = { active: 0, items: [{ id: nextSqlDraft++, text: '' }] };
+    sqlDrafts.set(key, entry);
+  }
+  return entry;
+}
+function renderSqlDrafts() {
+  const bar = document.getElementById('sql-drafts');
+  if (!bar) return;
+  const entry = draftSet();
+  bar.replaceChildren();
+  entry.items.forEach((draft, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.sqlDraft = String(index);
+    button.textContent = 'Query ' + draft.id;
+    button.classList.toggle('on', index === entry.active);
+    button.setAttribute('aria-pressed', String(index === entry.active));
+    bar.append(button);
+  });
+}
+function updateRunSelection() {
+  const area = document.getElementById('sql');
+  const run = document.getElementById('sqlrun-selection');
+  if (area instanceof HTMLTextAreaElement && run instanceof HTMLButtonElement)
+    run.disabled = !area.value.slice(area.selectionStart, area.selectionEnd).trim();
+}
+document.addEventListener('selectionchange', updateRunSelection);
+document.addEventListener('click', (event) => {
+  const button =
+    event.target instanceof Element
+      ? event.target.closest('[data-sql-new], [data-sql-close], [data-sql-draft]')
+      : null;
+  const area = document.getElementById('sql');
+  if (!(button instanceof HTMLElement) || !(area instanceof HTMLTextAreaElement)) return;
+  const entry = draftSet();
+  const current = entry.items[entry.active];
+  if (current) current.text = area.value;
+  if (button.hasAttribute('data-sql-new')) {
+    if (entry.items.length >= 8) return toast('Close a draft before opening another.');
+    entry.items.push({ id: nextSqlDraft++, text: '' });
+    entry.active = entry.items.length - 1;
+  } else if (button.hasAttribute('data-sql-close')) {
+    if (current?.text.trim() && !window.confirm('Close this SQL draft?')) return;
+    entry.items.splice(entry.active, 1);
+    if (!entry.items.length) entry.items.push({ id: nextSqlDraft++, text: '' });
+    entry.active = Math.min(entry.active, entry.items.length - 1);
+  } else {
+    const index = Number(button.dataset.sqlDraft);
+    if (entry.items[index]) entry.active = index;
+  }
+  area.value = entry.items[entry.active]?.text ?? '';
+  hideSqlSuggestions();
+  renderSqlDrafts();
+  syncSqlHighlight();
+  updateRunSelection();
+  area.focus();
+});
+function sqlHasDraft() {
+  const area = document.getElementById('sql');
+  if (!(area instanceof HTMLTextAreaElement)) return false;
+  const entry = draftSet();
+  return Boolean(area.value.trim() || entry.items.some((draft) => draft.text.trim()));
+}
+let runSqlSelection = false;
+document.addEventListener(
+  'submit',
+  (event) => {
+    if (
+      !(event instanceof SubmitEvent) ||
+      !(event.target instanceof HTMLFormElement) ||
+      event.target.id !== 'sqlform'
+    )
+      return;
+    runSqlSelection = event.submitter?.id === 'sqlrun-selection';
+  },
+  true,
+);
 function initSqlEditor() {
   const area = document.getElementById('sql');
   if (!(area instanceof HTMLTextAreaElement) || area.dataset.ready) return;
   area.dataset.ready = '1';
+  const drafts = draftSet();
+  area.value = drafts.items[drafts.active]?.text ?? '';
   if (win.cuadbPrefillSql) {
     area.value = String(win.cuadbPrefillSql);
     win.cuadbPrefillSql = '';
   }
+  renderSqlDrafts();
+  updateRunSelection();
   syncSqlHighlight();
   void loadSqlHints();
   area.addEventListener('input', () => {
+    const draft = drafts.items[drafts.active];
+    if (draft) draft.text = area.value;
+    updateRunSelection();
     syncSqlHighlight();
     showSqlSuggestions();
   });
   area.addEventListener('scroll', syncSqlHighlight);
   area.addEventListener('blur', () => setTimeout(hideSqlSuggestions, 150));
   area.addEventListener('keydown', (event) => {
+    const selection = document.getElementById('sqlrun-selection');
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (selection instanceof HTMLButtonElement && !selection.disabled) selection.click();
+      return;
+    }
     const open = !(document.getElementById('sqlsug')?.hidden ?? true);
     if (event.ctrlKey && event.code === 'Space') {
       event.preventDefault();
@@ -6740,7 +6977,7 @@ function suggestions() {
     isSqlite() && t.s === 'main' ? sqlQuote(t.n) : `${sqlQuote(t.s)}.${sqlQuote(t.n)}`;
   /** @type {Array<{ title: string, why: string, sql: string }>} */
   const out = [];
-  const mentioned = tables.filter((t) => new RegExp(`\\b${t.n}\\b`, 'i').test(text));
+  const mentioned = tables.filter((t) => new RegExp(`\\b${regexLiteral(t.n)}\\b`, 'i').test(text));
   const focus = mentioned.length ? mentioned.slice(0, 2) : tables.slice(0, 3);
   for (const t of focus) {
     const q = full(t);
@@ -6892,8 +7129,9 @@ function renderExamplesPane(/** @type {HTMLElement} */ body) {
 }
 
 /* ---- recent and saved queries ---- */
-const HIST_KEY = 'cuadb:sqlh';
-const SAVED_KEY = 'cuadb:sqls';
+function queryStorageKey(/** @type {string} */ key) {
+  return 'sql:' + sqlProfile() + ':' + key;
+}
 function recordHistory(
   /** @type {string} */ sql,
   /** @type {boolean} */ ok,
@@ -6902,13 +7140,13 @@ function recordHistory(
   const text = sql.trim();
   if (!text) return;
   const list = /** @type {Array<{ sql: string, ok: boolean, t: number, sum: string }>} */ (
-    readLocal(HIST_KEY, [])
+    prefs.load(queryStorageKey('history')) ?? []
   );
   const next = [
     { sql: text, ok, t: Date.now(), sum: summary },
     ...list.filter((h) => h.sql !== text),
   ].slice(0, 50);
-  writeLocal(HIST_KEY, next);
+  prefs.store(queryStorageKey('history'), next);
 }
 function ago(/** @type {number} */ t) {
   const s = Math.max(1, Math.round((Date.now() - t) / 1000));
@@ -6944,7 +7182,9 @@ function renderHistoryPane(/** @type {HTMLElement} */ body) {
   const draw = () => {
     list.replaceChildren();
     const needle = find.value.toLowerCase();
-    const saved = /** @type {Array<{ name: string, sql: string }>} */ (readLocal(SAVED_KEY, []));
+    const saved = /** @type {Array<{ name: string, sql: string }>} */ (
+      prefs.load(queryStorageKey('saved')) ?? []
+    );
     if (histMode === 'analyses') {
       const all =
         /** @type {Array<{ id: string, t: number, title: string, cards: DashCard[] }>} */ (
@@ -7000,8 +7240,8 @@ function renderHistoryPane(/** @type {HTMLElement} */ body) {
           button('Use', () => setEditorSql(s.sql)),
           button('Add', () => setEditorSql(s.sql, 'append')),
           button('Delete', () => {
-            writeLocal(
-              SAVED_KEY,
+            prefs.store(
+              queryStorageKey('saved'),
               saved.filter((x) => x !== s && x.sql !== s.sql),
             );
             draw();
@@ -7013,7 +7253,7 @@ function renderHistoryPane(/** @type {HTMLElement} */ body) {
       return;
     }
     const recent = /** @type {Array<{ sql: string, ok: boolean, t: number, sum: string }>} */ (
-      readLocal(HIST_KEY, [])
+      prefs.load(queryStorageKey('history')) ?? []
     );
     const rows = recent.filter((h) => h.sql.toLowerCase().includes(needle));
     if (!rows.length) list.append(el('p', 'ai-note', 'Queries you run appear here.'));
@@ -7041,12 +7281,12 @@ function renderHistoryPane(/** @type {HTMLElement} */ body) {
         button(isSaved ? '★ Saved' : '☆ Save', () => {
           if (isSaved) return;
           const name = h.sql.split('\n')[0]?.slice(0, 48) ?? 'Query';
-          writeLocal(SAVED_KEY, [{ name, sql: h.sql }, ...saved].slice(0, 100));
+          prefs.store(queryStorageKey('saved'), [{ name, sql: h.sql }, ...saved].slice(0, 100));
           draw();
         }),
         button('Remove', () => {
-          writeLocal(
-            HIST_KEY,
+          prefs.store(
+            queryStorageKey('history'),
             recent.filter((x) => x.sql !== h.sql),
           );
           draw();
@@ -7345,7 +7585,12 @@ document.addEventListener('htmx:beforeRequest', (event) => {
   const form = /** @type {Any} */ (event).detail?.elt;
   if (form instanceof HTMLElement && form.id === 'sqlform') {
     sqlStarted = performance.now();
-    sqlSubmitted = editorSql();
+    const area = document.getElementById('sql');
+    sqlSubmitted =
+      runSqlSelection && area instanceof HTMLTextAreaElement
+        ? area.value.slice(area.selectionStart, area.selectionEnd).trim()
+        : editorSql();
+    runSqlSelection = false;
     const sum = document.getElementById('sql-sum');
     if (sum) {
       sum.textContent = 'Running…';
@@ -7842,7 +8087,7 @@ function onSqlOutput(/** @type {HTMLElement} */ out) {
   const ms = sqlStarted ? Math.round(performance.now() - sqlStarted) : 0;
   const headline = run.dataset.headline || list[0]?.dataset.meta || 'Done';
   if (sum) {
-    sum.textContent = `${failedAny ? '✕' : '✓'} ${headline}`;
+    sum.textContent = `${failedAny ? 'Failed' : 'Complete'} · ${headline}${ms ? ` · ${ms} ms` : ''}`;
     sum.className = `sql-sum ${failedAny ? 'failed' : 'ok'}`;
     sum.title = `${headline}${ms ? ` · ${ms} ms round trip` : ''}`;
   }

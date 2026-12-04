@@ -33,7 +33,8 @@
     <div class="pop" id="fpop" role="dialog" aria-label="Filters"></div>
     <div class="pop" id="colpop">
       <div class="pq"><button class="btn" type="button" data-columns-all>Show all</button><button class="btn" type="button" data-columns-none>Hide all</button></div>
-      {% for column in available_columns %}<label class="pl"><input type="checkbox" data-column-choice="{{ column.name }}" {% if column.selected %}checked{% endif %}><span class="pl-name" title="{{ column.name }}">{{ column.name }}</span><small title="{{ column.native_type }}">{{ column.native_type }}</small></label>{% endfor %}
+      <div class="column-pin-controls"><label><input type="radio" name="pinned-column" data-column-pin value="" checked> No pinned column</label></div>
+      {% for column in available_columns %}<div class="column-option"><label class="pl"><input type="checkbox" data-column-choice="{{ column.name }}" {% if column.selected %}checked{% endif %}><span class="pl-name" title="{{ column.name }}">{{ column.name }}</span><small title="{{ column.native_type }}">{{ column.native_type }}</small></label>{% if column.selected %}<label class="column-pin"><input type="radio" name="pinned-column" data-column-pin value="{{ column.name }}" aria-label="Pin {{ column.name }}"> Pin</label>{% endif %}</div>{% endfor %}
     </div>
   </header>
   {% if geojson_active %}<p class="note" role="status">Spatial values remain in their stored coordinate reference system; no reprojection or map rendering is applied.</p>{% endif %}

@@ -400,6 +400,13 @@ pub async fn connection_use(
                 _ => crate::error::ErrorKind::InvalidInput,
             })
         })?;
+    if !state
+        .profile_snapshot(Some(&id))
+        .await
+        .is_some_and(|snapshot| snapshot.is_ready())
+    {
+        return Err(AppError::new(crate::error::ErrorKind::DatabaseUnavailable));
+    }
     crate::auth::audit_profile_access(&state, &auth.0, &base).await;
     let body = format!(
         "<span id=\"use-result\" data-derived=\"{}\" data-db=\"{}\"></span>",

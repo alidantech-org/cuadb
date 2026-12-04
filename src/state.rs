@@ -1035,6 +1035,10 @@ impl AppState {
     /// Register (or reuse) a switch to another database on the same server and return its
     /// profile id. The name must be one the connection's role may connect to.
     pub async fn use_database(&self, base: &str, database: &str) -> Result<String, ManageError> {
+        let entry = self.entry(Some(base)).ok_or(ManageError::Unknown)?;
+        if entry.catalog.engine() != crate::db::types::Engine::PostgreSql {
+            return Err(ManageError::Invalid);
+        }
         let known = self.databases_of(base).await?;
         if !known.iter().any(|name| name == database) {
             return Err(ManageError::Unknown);

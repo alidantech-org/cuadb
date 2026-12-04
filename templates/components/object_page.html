@@ -10,7 +10,7 @@
       </header>
       {% if definition.chars().count() >= 4096 %}<p class="note">Definition preview is capped at 4,096 characters.</p>{% endif %}
       <pre class="src" data-source-original tabindex="0">{{ definition }}</pre>
-      <pre class="src source-code" data-source-render tabindex="0" hidden></pre>
+      <div class="source-scroll"><pre class="source-lines" data-source-lines aria-hidden="true"></pre><pre class="src source-code" data-source-render tabindex="0" hidden></pre></div>
     </section>
   </div></div>
 </section>

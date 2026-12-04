@@ -1453,6 +1453,8 @@ pub async fn tx_rollback(
 struct WorkspaceTemplate {
     local: bool,
     profile_label: String,
+    profile_id: String,
+    database_name: String,
     can_write: bool,
     max_rows: usize,
     timeout_secs: u64,
@@ -1476,14 +1478,24 @@ pub async fn workspace_page(
     let workspace = state
         .workspace_for(profile.as_deref())
         .ok_or(AppError::new(ErrorKind::FeatureDisabled))?;
-    let label = state
+    let info = state
         .profiles()
         .into_iter()
-        .find(|p| p.id == pid)
-        .map_or(pid.clone(), |p| p.label);
+        .find(|profile| profile.id == pid);
+    let label = info
+        .as_ref()
+        .map_or(pid.clone(), |profile| profile.label.clone());
+    let database_name = profile
+        .as_deref()
+        .and_then(crate::state::derived_parts)
+        .map(|(_, database)| database)
+        .or_else(|| info.map(|profile| profile.database))
+        .unwrap_or_default();
     let settings = state.sql_settings();
     let body = WorkspaceTemplate {
         profile_label: label,
+        profile_id: profile.unwrap_or_else(|| pid.clone()),
+        database_name,
         can_write: workspace.writable() && auth.0.allows_wide(Action::Edit, &pid, None),
         local: state.local_mode() && workspace.writable(),
         max_rows: settings.max_rows,
