@@ -60,6 +60,8 @@ impl Shell {
 struct ExplorerTemplate {
     title: &'static str,
     csrf: String,
+    preference_scope: String,
+    default_profile: String,
     shell: Shell,
 }
 
@@ -84,6 +86,14 @@ pub async fn explorer(
     let mut response = html(ExplorerTemplate {
         title: "CuaDB · Database explorer",
         csrf: auth.0.csrf().to_string(),
+        preference_scope: auth.0.user_id().map_or_else(
+            || "local".to_string(),
+            |user_id| format!("account-{user_id}"),
+        ),
+        default_profile: state
+            .default_profile_id()
+            .filter(|id| auth.0.can_see_profile(id))
+            .unwrap_or_default(),
         shell,
     })?
     .into_response();

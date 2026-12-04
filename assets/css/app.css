@@ -6884,3 +6884,16 @@ table.mini td.nul {
   background: transparent;
   padding: 2px;
 }
+
+#catalog-panel[data-density='dense'] {
+  --rh: 20px;
+}
+#catalog-panel[data-density='compact'] {
+  --rh: 24px;
+}
+#catalog-panel[data-density='comfortable'] {
+  --rh: 28px;
+}
+#catalog-panel[data-density='roomy'] {
+  --rh: 34px;
+}

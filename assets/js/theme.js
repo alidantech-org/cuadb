@@ -65,21 +65,38 @@
 
   /** @type {Record<string, number>} */
   var HEIGHTS = { dense: 20, compact: 24, comfortable: 28, roomy: 34 };
+  var scope = document
+    .querySelector('meta[name="cuadb-preference-scope"]')
+    ?.getAttribute('content');
+  var prefix = scope ? 'cuadb:explorer:v1:' + scope + ':' : '';
   function load(/** @type {string} */ key) {
     try {
-      return JSON.parse(localStorage.getItem(key) || 'null');
-    } catch (e) {
+      return prefix ? JSON.parse(localStorage.getItem(prefix + key) || 'null') : null;
+    } catch {
       return null;
     }
   }
-  /** @type {Record<string, any>} */
-  var S = Object.assign({}, DEF, load('cuadb:s') || {});
-  var TP = load('cuadb:t') || {};
-  function save() {
+  function store(/** @type {string} */ key, /** @type {any} */ value) {
     try {
-      localStorage.setItem('cuadb:s', JSON.stringify(S));
-      localStorage.setItem('cuadb:t', JSON.stringify(TP));
-    } catch (e) {}
+      if (!prefix) return;
+      if (value === null) localStorage.removeItem(prefix + key);
+      else localStorage.setItem(prefix + key, JSON.stringify(value));
+    } catch {
+      // Private browsing and exhausted storage still allow this session to work.
+    }
+  }
+  /** @type {Record<string, any>} */
+  var S = { ...DEF };
+  var saved = load('settings');
+  for (var key of Object.keys(DEF)) {
+    if (typeof saved?.[key] === typeof S[key]) S[key] = saved[key];
+  }
+  var TP = Object.assign(Object.create(null), load('tables') || {});
+  function save() {
+    var tables = Object.keys(TP);
+    tables.slice(0, Math.max(0, tables.length - 100)).forEach((key) => delete TP[key]);
+    store('settings', S);
+    store('tables', TP);
   }
   function apply() {
     var r = document.documentElement;
@@ -129,6 +146,14 @@
       r.classList.toggle('l-' + l, S.lines === l);
     });
   }
-  /** @type {any} */ (window).cuadbPrefs = { DEF: DEF, S: S, TP: TP, save: save, apply: apply };
+  /** @type {any} */ (window).cuadbPrefs = {
+    DEF: DEF,
+    S: S,
+    TP: TP,
+    save: save,
+    apply: apply,
+    load: load,
+    store: store,
+  };
   apply();
 })();

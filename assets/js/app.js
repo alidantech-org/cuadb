@@ -14,12 +14,14 @@ const S = prefs.S;
 var gridReady = false;
 const TP = prefs.TP;
 let restoreRequestPath = '';
+let savedRestorePath = '';
+let restoringLocation = 0;
 /** @type {number | null} */
 let pendingGridScrollLeft = null;
 
 /** Ask HTMX for a fragment. */
 function fetchInto(/** @type {string} */ url, /** @type {string} */ target, swap = 'outerHTML') {
-  win.htmx?.ajax('GET', url, { target, swap });
+  return win.htmx?.ajax('GET', url, { target, swap });
 }
 
 function setHash(/** @type {string} */ value) {
@@ -170,6 +172,7 @@ document.addEventListener('htmx:configRequest', (event) => {
   // The connection list must mark the connection that is actually active, not the default.
   if (
     path.startsWith('/connection/profiles') &&
+    !new URL(path, location.origin).searchParams.has('profile') &&
     win.cuadbProfile &&
     !(typeof detail.parameters.get === 'function'
       ? detail.parameters.get('profile')
@@ -196,6 +199,15 @@ document.addEventListener('htmx:configRequest', (event) => {
 document.addEventListener('htmx:beforeSwap', (event) => {
   const detail = /** @type {CustomEvent} */ (event).detail;
   const text = detail.xhr.responseText;
+  if (
+    detail.xhr.status >= 400 &&
+    savedRestorePath &&
+    detail.pathInfo?.requestPath === savedRestorePath
+  ) {
+    detail.shouldSwap = false;
+    detail.isError = false;
+    return;
+  }
   if (detail.target?.id === 'catalog-panel' && detail.xhr.status >= 400) {
     const message = new DOMParser()
       .parseFromString(detail.xhr.responseText, 'text/html')
@@ -415,26 +427,15 @@ function renderDatabasePop() {
 async function useDatabase(/** @type {HTMLElement} */ option) {
   const database = option.dataset.useDb ?? '';
   const base = option.dataset.base ?? '';
-  const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? '';
-  const body = new URLSearchParams({ database });
-  if (win.cuadbProfile) body.set('profile', String(win.cuadbProfile).split('~')[0] ?? '');
-  else if (base) body.set('profile', base);
   try {
-    const response = await fetch('/connection/use', {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-csrf-token': token },
-      body,
-    });
-    if (!response.ok) throw new Error('refused');
-    const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-    const derived = doc.getElementById('use-result')?.getAttribute('data-derived');
-    if (!derived) throw new Error('none');
+    const derived = await requestDatabase(base || activeProfile().split('~')[0] || '', database);
     win.cuadbProfile = derived;
     currentDb = { ...currentDb, db: database };
     const url = new URL('/', location.origin);
     url.searchParams.set('profile', derived);
     url.searchParams.set('database', database);
     history.pushState({}, '', url);
+    saveWorkspace();
     const name = document.getElementById('dname');
     if (name) name.textContent = database;
     closePops();
@@ -444,6 +445,24 @@ async function useDatabase(/** @type {HTMLElement} */ option) {
   } catch {
     toast('That database could not be opened.');
   }
+}
+
+async function requestDatabase(/** @type {string} */ profile, /** @type {string} */ database) {
+  const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? '';
+  const body = new URLSearchParams({ database });
+  if (profile) body.set('profile', profile);
+  const response = await fetch('/connection/use', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-csrf-token': token },
+    body,
+  });
+  if (!response.ok) throw new Error('Database unavailable');
+  const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+  const result = doc.querySelector('#use-result');
+  const derived = result?.getAttribute('data-derived');
+  if (!derived || result?.getAttribute('data-db') !== database)
+    throw new Error('Database unavailable');
+  return derived;
 }
 
 function setMainHint(/** @type {string} */ message) {
@@ -1159,16 +1178,13 @@ function enhanceTables(/** @type {ParentNode} */ root = document) {
         (th.dataset.col ? (th.querySelector('.hico') ? 28 : 64) : 0),
     );
     const panel = table.closest('#catalog-panel');
-    const prefKey =
-      panel instanceof HTMLElement
-        ? `${panel.dataset.schema ?? ''}.${panel.dataset.relation ?? ''}`
-        : '';
+    const prefKey = panel instanceof HTMLElement ? tableDisplayKey(panel) : '';
     const savedWidths = S.remember && prefKey ? TP[prefKey]?.w : null;
     const group = document.createElement('colgroup');
     const cols = ths.map((th, index) => {
       const col = document.createElement('col');
       const fixed = th.classList.contains('rn');
-      const stored = Array.isArray(savedWidths) ? Number(savedWidths[index]) : 0;
+      const stored = Number(savedWidths?.[th.dataset.col ?? '']);
       const width = fixed
         ? 46
         : stored >= 48 && stored <= 900
@@ -1221,10 +1237,12 @@ function enhanceTables(/** @type {ParentNode} */ root = document) {
       const stop = () => {
         dragging = false;
         handle.classList.remove('d');
-        if (prefKey) {
-          TP[prefKey] ??= {};
-          TP[prefKey].w = cols.map((col) => Math.round(parseFloat(col.style.width || '0')));
-          prefs.save();
+        if (S.remember && prefKey && th.dataset.col) {
+          const prior = TP[prefKey] ?? {};
+          setTablePreference(prefKey, {
+            ...prior,
+            w: { ...prior.w, [th.dataset.col]: parseFloat(col.style.width) },
+          });
         }
       };
       handle.addEventListener('pointerup', stop);
@@ -1246,45 +1264,51 @@ function enhanceTables(/** @type {ParentNode} */ root = document) {
 }
 
 /** Remember sort and chosen columns per table (only while the preference is on). */
+function activeProfile() {
+  return String(
+    win.cuadbProfile || document.querySelector('.app')?.getAttribute('data-default-profile') || '',
+  );
+}
 function tableKey(/** @type {URLSearchParams} */ params) {
   const schema = params.get('schema');
   const relation = params.get('relation');
-  return schema && relation ? `${schema}.${relation}` : '';
+  return schema && relation
+    ? JSON.stringify([params.get('profile') || activeProfile(), schema, relation])
+    : '';
 }
 function tableDisplayKey(/** @type {HTMLElement} */ panel) {
-  return `${panel.dataset.schema ?? ''}.${panel.dataset.relation ?? ''}`;
+  return tableKey(
+    new URLSearchParams({
+      profile: panel.dataset.prof ?? '',
+      schema: panel.dataset.schema ?? '',
+      relation: panel.dataset.relation ?? '',
+    }),
+  );
+}
+function setTablePreference(/** @type {string} */ key, /** @type {Any} */ value) {
+  delete TP[key];
+  TP[key] = value;
+  prefs.save();
 }
 function restoreTableDisplay(/** @type {HTMLElement | null} */ panel) {
-  if (!S.remember || !panel) return;
-  const saved = TP[tableDisplayKey(panel)];
-  if (saved?.dens && ['compact', 'comfortable', 'dense', 'roomy'].includes(saved.dens)) {
-    S.dens = saved.dens;
-    prefs.apply();
-    prefs.save();
-  }
+  const dens = panel && S.remember ? TP[tableDisplayKey(panel)]?.dens : null;
+  if (panel)
+    panel.dataset.density = ['compact', 'comfortable', 'dense', 'roomy'].includes(dens) ? dens : '';
 }
 function rememberTable(/** @type {string} */ path) {
   if (!S.remember) return;
-  const query = path.split('?')[1] ?? '';
-  const params = new URLSearchParams(query);
+  const params = new URLSearchParams(new URL(path, location.origin).search);
   const key = tableKey(params);
   if (!key) return;
-  const sort = params.get('sort');
-  const cols = params.has('pick') ? params.getAll('column') : null;
+  const column = params.get('sort');
   const prior = TP[key] ?? {};
-  const widths = Array.from(document.querySelectorAll('.grid colgroup col')).map((col) =>
-    Math.round(parseFloat(/** @type {HTMLElement} */ (col).style.width || '0')),
-  );
-  if (!sort && !cols && !prior.w) delete TP[key];
-  else
-    TP[key] = {
-      ...prior,
-      s: sort ? { c: sort, d: params.get('direction') === 'desc' ? -1 : 1 } : null,
-      h: cols,
-      w: prior.w ?? widths,
-      dens: S.dens,
-    };
-  prefs.save();
+  const cols = params.has('pick') ? params.getAll('column').slice(0, 512) : null;
+  if (!column && !cols && !TP[key]) return;
+  setTablePreference(key, {
+    ...prior,
+    s: column ? { c: column, d: params.get('direction') === 'desc' ? -1 : 1 } : null,
+    h: cols,
+  });
 }
 function recallTable(/** @type {string} */ path) {
   if (!S.remember) return path;
@@ -1616,45 +1640,29 @@ function formatDates(/** @type {ParentNode} */ root = document) {
   });
 }
 
-/** Remember the last table for 'reopen on load' (names only). */
-function rememberLast(/** @type {string} */ path) {
-  try {
-    const params = new URLSearchParams(path.split('?')[1] ?? '');
-    if (
-      params.get('schema') &&
-      params.get('relation') &&
-      !(params.get('profile') ?? '').includes('~')
-    ) {
-      localStorage.setItem(
-        'cuadb:last',
-        JSON.stringify({
-          s: params.get('schema'),
-          r: params.get('relation'),
-          p: params.get('profile') ?? '',
-        }),
-      );
-    }
-  } catch {
-    /* optional */
-  }
+/** Successful navigation saves only the catalog coordinates. */
+function saveWorkspace(/** @type {string} */ path = '') {
+  if (!S.restore) return;
+  const url = new URL(path || '/', location.origin);
+  const profile = url.searchParams.get('profile') || activeProfile();
+  const derived = profile.includes('~');
+  const tab = url.pathname.split('/').pop() ?? '';
+  prefs.store('last', {
+    profile: profile.split('~')[0],
+    database: derived ? currentDb.db : '',
+    schema: url.searchParams.get('schema'),
+    relation: url.searchParams.get('relation'),
+    tab: ['data', 'structure', 'indexes'].includes(tab) ? tab : 'data',
+  });
 }
-function restoreLast() {
-  if (
-    !S.restore ||
-    document.getElementById('catalog-panel') ||
-    location.pathname !== '/' ||
-    location.search
-  )
-    return;
-  try {
-    const last = JSON.parse(localStorage.getItem('cuadb:last') || 'null');
-    if (!last?.s || !last?.r) return;
-    const params = new URLSearchParams({ schema: last.s, relation: last.r });
-    if (last.p) params.set('profile', last.p);
-    fetchInto(`/catalog/data?${params.toString()}`, '#mainbody', 'innerHTML');
-  } catch {
-    /* optional */
-  }
+
+function savedSchemas() {
+  const stored = prefs.load('schemas');
+  return new Map(
+    Array.isArray(stored)
+      ? stored.filter((entry) => Array.isArray(entry) && typeof entry[0] === 'string')
+      : [],
+  );
 }
 
 /* ------------------------------------------------------------ sidebar tree */
@@ -1877,6 +1885,13 @@ function syncSidebarUrl() {
     .filter(Boolean);
   const search =
     /** @type {HTMLInputElement | null} */ (document.getElementById('f'))?.value.trim() ?? '';
+  if (S.restore) {
+    const entries = savedSchemas();
+    const profile = activeProfile();
+    entries.delete(profile);
+    entries.set(profile, opened.slice(0, 300));
+    prefs.store('schemas', Array.from(entries).slice(-20));
+  }
   url.searchParams.delete('open');
   let openQuery = '';
   if (opened.length) {
@@ -1915,6 +1930,10 @@ function restoreSidebarState() {
     } catch {
       /* malformed URL state is ignored */
     }
+  }
+  if (S.restore && !params.has('open') && !params.has('collapse')) {
+    const saved = savedSchemas().get(activeProfile());
+    if (Array.isArray(saved)) opened = new Set(saved.filter((name) => typeof name === 'string'));
   }
   const active = location.pathname.match(/^\/table\/([^/]+)\/([^/]+)/);
   if (active?.[1] && !params.has('collapse') && !params.has('open'))
@@ -2112,6 +2131,7 @@ document.addEventListener('click', async (event) => {
       });
       if (!reconnect.ok) throw new Error('reconnect failed');
     } catch {
+      void checkConnection();
       toast('This connection could not be refreshed.');
       return;
     }
@@ -2120,6 +2140,7 @@ document.addEventListener('click', async (event) => {
     if (win.cuadbProfile) url.searchParams.set('profile', win.cuadbProfile);
     history.pushState({}, '', url);
     syncDatabase(profile);
+    saveWorkspace();
     closePops();
     document.getElementById('f')?.focus();
     closeInspector();
@@ -2250,14 +2271,20 @@ document.addEventListener('click', async (event) => {
   }
   if (target.closest('#rall')) {
     Object.assign(S, prefs.DEF);
+    for (const key of ['last', 'sidebar-width', 'inspector-width', 'schemas'])
+      prefs.store(key, null);
+    document.documentElement.style.removeProperty('--sw');
+    document.documentElement.style.removeProperty('--shw');
     Object.keys(TP).forEach((key) => delete TP[key]);
     applyPrefs();
     return;
   }
   if (target.closest('#rst')) {
     const table = currentTable();
-    if (table) {
-      delete TP[table];
+    const panel = document.getElementById('catalog-panel');
+    if (table && panel) {
+      delete TP[tableDisplayKey(panel)];
+      restoreTableDisplay(panel);
       prefs.save();
       toast(`Reset ${table}`);
     }
@@ -2266,13 +2293,16 @@ document.addEventListener('click', async (event) => {
 
   /* grid */
   if (target.closest('[data-density]')) {
-    S.dens = S.dens === 'compact' ? 'comfortable' : 'compact';
     const panel = document.getElementById('catalog-panel');
-    if (S.remember && panel instanceof HTMLElement) {
+    const next = (panel?.dataset.density || S.dens) === 'compact' ? 'comfortable' : 'compact';
+    if (S.remember && panel) {
       const key = tableDisplayKey(panel);
-      TP[key] = { ...TP[key], dens: S.dens };
+      panel.dataset.density = next;
+      setTablePreference(key, { ...TP[key], dens: next });
+    } else {
+      S.dens = next;
+      applyPrefs();
     }
-    applyPrefs();
     return;
   }
   if (target.closest('[data-row-add]')) {
@@ -2361,6 +2391,11 @@ document.addEventListener('change', (event) => {
   }
   const field = event.target;
   if (field instanceof HTMLSelectElement && field.matches('[data-size-select]')) {
+    const size = new URL(field.value, location.origin).searchParams.get('size');
+    if (size && ['25', '50', '100', '250', '500', '1000'].includes(size)) {
+      S.psize = size;
+      prefs.save();
+    }
     fetchInto(field.value, '#catalog-panel');
     return;
   }
@@ -2535,7 +2570,9 @@ document.addEventListener('htmx:afterSwap', (event) => {
       if (selected instanceof HTMLElement && name)
         name.textContent = selected.dataset.label ?? 'Connection';
       if (selected instanceof HTMLElement) syncDatabase(selected);
-      const remembered = new URLSearchParams(location.search).get('database');
+      const remembered = activeProfile().includes('~')
+        ? new URLSearchParams(location.search).get('database')
+        : '';
       if (remembered) {
         currentDb = { ...currentDb, db: remembered };
         const databaseName = document.getElementById('dname');
@@ -2554,7 +2591,6 @@ document.addEventListener('htmx:afterSwap', (event) => {
     if (event.target.id === 'tree') {
       applyTreeView();
       restoreSidebarState();
-      restoreLast();
       loadSchemaSummaries();
     }
     if (event.target.id === 'mainbody' || event.target.id === 'catalog-panel') {
@@ -2657,6 +2693,53 @@ document.addEventListener('htmx:afterRequest', (event) => {
   const path = String(detail.pathInfo?.requestPath ?? '');
   const restoring = !!restoreRequestPath && path === restoreRequestPath;
   if (restoring) restoreRequestPath = '';
+  if (savedRestorePath && path === savedRestorePath) {
+    savedRestorePath = '';
+    const status = Number(detail.xhr?.status ?? 0);
+    if (status >= 400) {
+      if (status === 400) {
+        // A removed column can invalidate otherwise valid saved table preferences.
+        const url = new URL(path, location.origin);
+        const key = tableKey(url.searchParams);
+        if (key && TP[key]) {
+          delete TP[key];
+          prefs.save();
+          for (const name of ['sort', 'direction', 'column', 'pick']) url.searchParams.delete(name);
+          savedRestorePath = url.pathname + url.search;
+          restoreRequestPath = savedRestorePath;
+          fetchInto(savedRestorePath, '#mainbody', 'innerHTML');
+          return;
+        }
+      }
+      const fallback = new URL('/', location.origin);
+      if (activeProfile()) fallback.searchParams.set('profile', activeProfile());
+      if (activeProfile().includes('~')) fallback.searchParams.set('database', currentDb.db);
+      history.replaceState({}, '', fallback);
+      if ([400, 403, 404].includes(status)) saveWorkspace();
+      setMainHint(
+        'The last relation could not be opened. Choose another relation from the sidebar.',
+      );
+      return;
+    }
+  }
+  if (
+    detail.target?.id === 'tree' &&
+    path.startsWith('/catalog/schemas') &&
+    new URL(path, location.origin).searchParams.has('profile') &&
+    activeProfile() &&
+    [403, 404].includes(Number(detail.xhr?.status))
+  ) {
+    prefs.store('last', null);
+    win.cuadbProfile = '';
+    currentDb = { db: '', state: '', label: '', engine: '', access: 'read' };
+    history.replaceState({}, '', '/');
+    setMainHint('The last connection is unavailable. Choose an available connection.');
+    const picker = document.getElementById('cpop');
+    picker?.replaceChildren();
+    fetchInto('/catalog/schemas', '#tree', 'innerHTML');
+    fetchInto('/connection/profiles', '#cpop', 'innerHTML');
+    return;
+  }
   const finalRoute = routeForRequest(String(detail.pathInfo?.finalRequestPath ?? path));
   if (
     !restoring &&
@@ -2690,7 +2773,7 @@ document.addEventListener('htmx:afterRequest', (event) => {
     const status = Number(detail.xhr?.status ?? 0);
     if (status >= 200 && status < 400) {
       rememberTable(finalPath);
-      rememberLast(finalPath);
+      saveWorkspace(finalPath);
     } else if (status >= 400) {
       // A remembered sort or column list may no longer fit the table: forget it and reopen plainly.
       const params = new URLSearchParams(finalPath.split('?')[1] ?? '');
@@ -2709,6 +2792,8 @@ document.addEventListener('htmx:afterRequest', (event) => {
       }
     }
   }
+  if (/^\/catalog\/(structure|indexes)(?:\?|$)/.test(path) && detail.xhr?.status === 200)
+    saveWorkspace(String(detail.pathInfo?.finalRequestPath ?? path));
   if (path.startsWith('/catalog/data'))
     win.cuadbDataUrl = String(detail.pathInfo?.finalRequestPath ?? path);
   if (path.startsWith('/sql/execute')) {
@@ -2721,39 +2806,79 @@ document.addEventListener('htmx:afterRequest', (event) => {
   }
 });
 
-function restoreLocation() {
-  if (!location.hash.startsWith('#row=') && !location.hash.startsWith('#fk=')) closeInspector(true);
-  const rememberedDatabase = new URLSearchParams(location.search).get('database');
-  if (rememberedDatabase) {
-    currentDb = { ...currentDb, db: rememberedDatabase };
-    const dbName = document.getElementById('dname');
-    if (dbName) dbName.textContent = rememberedDatabase;
+async function restoreLocation(/** @type {boolean} */ initial = false) {
+  if (!document.getElementById('tree')) return;
+  const navigation = ++restoringLocation;
+  const url = new URL(location.href);
+  const bare = initial && url.pathname === '/' && !url.search && !url.hash;
+  const saved = bare && S.restore ? prefs.load('last') : null;
+  let profile = url.searchParams.get('profile') || '';
+  let database = '';
+  if (saved && typeof saved.profile === 'string') {
+    profile = saved.profile;
+    database = typeof saved.database === 'string' ? saved.database : '';
+  } else if (profile.includes('~')) {
+    const hex = profile.split('~')[1] ?? '';
+    if (/^(?:[0-9a-f]{2}){1,63}$/.test(hex)) {
+      database = new TextDecoder().decode(
+        Uint8Array.from(hex.match(/../g) ?? [], (bytes) => parseInt(bytes, 16)),
+      );
+    }
   }
-  const profile = new URLSearchParams(location.search).get('profile');
-  if (profile) {
-    // A removed or unknown connection in the URL would 404 every request: drop it and reload.
-    void fetch('/connection/profiles')
-      .then((r) => (r.ok ? r.text() : ''))
-      .then((html) => {
-        const base = profile.split('~')[0] ?? '';
-        if (html && !html.includes(`data-profile="${base}"`)) {
-          const url = new URL(location.href);
-          url.searchParams.delete('profile');
-          location.replace(url);
-        }
-      })
-      .catch(() => {});
-    win.cuadbProfile = profile;
-    const tree = document.getElementById('tree');
-    tree?.setAttribute('hx-get', `/catalog/schemas?profile=${encodeURIComponent(profile)}`);
-    document
-      .getElementById('cpop')
-      ?.setAttribute('hx-get', `/connection/profiles?profile=${encodeURIComponent(profile)}`);
+  let canRestoreRelation = true;
+  if (database && (initial || profile !== win.cuadbProfile)) {
+    const base = profile.split('~')[0] ?? '';
+    try {
+      profile = await requestDatabase(base, database);
+    } catch {
+      profile = base;
+      database = '';
+      canRestoreRelation = false;
+    }
   }
-  const request = requestForLocation();
+  if (navigation !== restoringLocation || url.href !== location.href) return;
+
+  const changed = profile !== String(win.cuadbProfile || '');
+  win.cuadbProfile = profile;
+  if (initial || changed)
+    currentDb = { db: database, state: '', label: '', engine: '', access: 'read' };
+  if (!canRestoreRelation) {
+    prefs.store('last', null);
+    url.pathname = '/';
+    url.search = '';
+    url.hash = '';
+    setMainHint('The last database is unavailable. Choose a database from the sidebar.');
+  } else if (saved?.schema && saved?.relation) {
+    const tab = saved.tab === 'structure' || saved.tab === 'indexes' ? '/' + saved.tab : '';
+    url.pathname =
+      '/table/' + encodeURIComponent(saved.schema) + '/' + encodeURIComponent(saved.relation) + tab;
+  }
+  if (profile) url.searchParams.set('profile', profile);
+  else url.searchParams.delete('profile');
+  if (database) url.searchParams.set('database', database);
+  else url.searchParams.delete('database');
+  if (url.href !== location.href) history.replaceState(history.state, '', url);
+
+  if (initial || changed) {
+    const query = profile ? '?profile=' + encodeURIComponent(profile) : '';
+    fetchInto('/catalog/schemas' + query, '#tree', 'innerHTML');
+    fetchInto('/connection/profiles' + query, '#cpop', 'innerHTML');
+  }
+  let request = requestForLocation();
+  if (request && saved?.schema && canRestoreRelation) {
+    if (request.startsWith('/catalog/data?')) {
+      request = recallTable(request);
+      if (['25', '50', '100', '250', '500', '1000'].includes(S.psize))
+        request += '&size=' + S.psize;
+    }
+    savedRestorePath = request;
+  }
   if (request) {
     restoreRequestPath = request;
     fetchInto(request, '#mainbody', 'innerHTML');
+  } else if (changed && !initial && canRestoreRelation) {
+    closeInspector(true);
+    setMainHint('Choose a relation from the sidebar.');
   }
   if (!location.hash.startsWith('#row=') && !location.hash.startsWith('#fk=')) closeInspector(true);
   const settings = location.hash.match(/^#settings\/(.*)$/);
@@ -2809,7 +2934,7 @@ function restoreAdminTab() {
     );
   }
 }
-window.addEventListener('popstate', restoreLocation);
+window.addEventListener('popstate', () => void restoreLocation());
 window.addEventListener('hashchange', () => {
   if (location.hash.startsWith('#settings/')) {
     const match = location.hash.match(/^#settings\/(.*)$/);
@@ -2833,7 +2958,7 @@ window.addEventListener('hashchange', () => {
     closeInspector(true);
   }
 });
-restoreLocation();
+document.addEventListener('DOMContentLoaded', () => void restoreLocation(true), { once: true });
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     void navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -2943,11 +3068,11 @@ if (splitter && sidebar) {
     document.documentElement.style.setProperty('--sw', `${clamped}px`);
     splitter.setAttribute('aria-valuenow', String(clamped));
     try {
-      localStorage.setItem('cuadb:sw', String(clamped));
+      prefs.store('sidebar-width', clamped);
     } catch {}
   };
   try {
-    const saved = Number(localStorage.getItem('cuadb:sw'));
+    const saved = Number(prefs.load('sidebar-width'));
     if (saved >= 180 && saved <= 520) setWidth(saved);
   } catch {}
   let dragging = false;
@@ -4725,7 +4850,7 @@ function initSheetResize() {
   const parent = sheet.parentElement;
   if (!parent) return;
   try {
-    const saved = Number(localStorage.getItem('cuadb:shw'));
+    const saved = Number(prefs.load('inspector-width'));
     if (saved >= 300 && saved <= 1200)
       document.documentElement.style.setProperty('--shw', `${saved}px`);
   } catch {}
@@ -4746,7 +4871,7 @@ function initSheetResize() {
     document.documentElement.style.setProperty('--shw', `${clamped}px`);
     if (persist) {
       try {
-        localStorage.setItem('cuadb:shw', String(clamped));
+        prefs.store('inspector-width', clamped);
       } catch {}
     }
     return clamped;
@@ -4776,7 +4901,7 @@ function initSheetResize() {
   handle.addEventListener('dblclick', () => {
     document.documentElement.style.removeProperty('--shw');
     try {
-      localStorage.removeItem('cuadb:shw');
+      prefs.store('inspector-width', null);
     } catch {}
   });
   handle.addEventListener('keydown', () => {});
