@@ -134,6 +134,7 @@ struct ConnectionStatusTemplate {
 #[serde(deny_unknown_fields)]
 pub struct StatusQuery {
     profile: Option<String>,
+    details: Option<bool>,
 }
 
 /// Database status stays separate from /health and never renders credentials.
@@ -217,25 +218,22 @@ pub async fn connection_profiles(
     {
         return Err(AppError::new(crate::error::ErrorKind::UnknownProfile));
     }
-    let mut probes = Vec::new();
-    for info in &infos {
-        let state = state.clone();
-        let id = info.id.clone();
-        probes.push(tokio::spawn(async move {
-            state.profile_snapshot(Some(&id)).await
-        }));
-    }
     let mut profiles = Vec::new();
-    for (info, probe) in infos.into_iter().zip(probes) {
-        // A slow or unreachable database must not hold the whole list back.
-        let (snapshot, checking) =
-            match tokio::time::timeout(std::time::Duration::from_millis(1200), probe).await {
-                Ok(joined) => (joined.ok().flatten(), false),
-                Err(_) => (None, true),
-            };
+    for info in infos {
         let selected = match chosen_base {
             Some(id) => id == info.id,
             None => info.is_default,
+        };
+        let snapshot = if selected && query.details.unwrap_or(false) {
+            tokio::time::timeout(
+                std::time::Duration::from_millis(1200),
+                state.profile_snapshot(chosen.as_deref().or(Some(&info.id))),
+            )
+            .await
+            .ok()
+            .flatten()
+        } else {
+            None
         };
         let access =
             if auth.0.allows_wide(crate::auth::Action::Sql, &info.id, None) && !auth.0.is_open() {
@@ -256,14 +254,7 @@ pub async fn connection_profiles(
             id: info.id,
             label: info.label,
             engine: info.engine,
-            state: snapshot.map_or(
-                if checking {
-                    "Checking…"
-                } else {
-                    "Unavailable"
-                },
-                |snapshot| snapshot.label(),
-            ),
+            state: snapshot.map_or("Status not checked", |snapshot| snapshot.label()),
             ready: snapshot.is_some_and(|snapshot| snapshot.is_ready()),
             selected,
         });
@@ -319,7 +310,11 @@ pub async fn connection_databases(
         .databases_of(&base)
         .await
         .map_err(|_| AppError::new(crate::error::ErrorKind::InvalidInput))?;
-    let sizes = state.database_sizes_of(&base).await.unwrap_or_default();
+    let sizes = if query.details.unwrap_or(false) {
+        state.database_sizes_of(&base).await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let databases = names
         .into_iter()
         .map(|name| DatabaseRow {
@@ -396,7 +391,15 @@ pub async fn connection_use(
     let id = state
         .use_database(&base, &form.database)
         .await
-        .map_err(|_| AppError::new(crate::error::ErrorKind::InvalidInput))?;
+        .map_err(|error| {
+            AppError::new(match error {
+                crate::state::ManageError::Unknown => crate::error::ErrorKind::UnknownProfile,
+                crate::state::ManageError::Unavailable => {
+                    crate::error::ErrorKind::DatabaseUnavailable
+                }
+                _ => crate::error::ErrorKind::InvalidInput,
+            })
+        })?;
     crate::auth::audit_profile_access(&state, &auth.0, &base).await;
     let body = format!(
         "<span id=\"use-result\" data-derived=\"{}\" data-db=\"{}\"></span>",

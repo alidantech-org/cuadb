@@ -243,9 +243,10 @@ async fn profile_list_exposes_labels_engine_and_state_but_never_urls_or_paths() 
         html.contains(r#"data-db="alpha.db""#),
         "a SQLite file is shown by name only, never its directory"
     );
-    // Connected vs offline states are distinguishable.
-    assert!(html.matches("Connected").count() >= 2);
-    assert!(html.contains("Unavailable"));
+    // The fast list does not probe connections. The selected status can be fetched separately.
+    assert!(html.contains("Status not checked"));
+    let (_, details) = get(&router, "/connection/profiles?profile=alpha&details=true").await;
+    assert!(details.contains("Connected"));
     let (_, chosen) = get(&router, "/connection/profiles?profile=beta").await;
     let selected_beta = chosen.split("data-profile=\"beta\"").nth(1).unwrap();
     assert!(

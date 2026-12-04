@@ -444,6 +444,36 @@ function syncDatabase(/** @type {HTMLElement} */ option) {
   const name = document.getElementById('dname');
   if (name) name.textContent = currentDb.db || 'database';
 }
+/** @type {Map<string, {expires: number, request: Promise<string>}>} */
+const databaseLists = new Map();
+let offlineRestore = false;
+function databaseList(/** @type {string} */ profile, details = false) {
+  const params = new URLSearchParams();
+  if (profile) params.set('profile', profile);
+  if (details) params.set('details', 'true');
+  const key = params.toString();
+  const cached = databaseLists.get(key);
+  if (cached && cached.expires > Date.now()) return cached.request;
+  const request = fetch('/connection/databases?' + key)
+    .then((response) => {
+      if (!response.ok) throw new Error('Database list unavailable');
+      return response.text();
+    })
+    .catch((error) => {
+      if (databaseLists.get(key)?.request === request) databaseLists.delete(key);
+      throw error;
+    });
+  databaseLists.set(key, { expires: Date.now() + 20000, request });
+  if (databaseLists.size > 8) {
+    const oldest = databaseLists.keys().next().value;
+    if (oldest !== undefined) databaseLists.delete(oldest);
+  }
+  return request;
+}
+function prefetchDatabaseNames() {
+  if (!offlineRestore && currentDb.engine === 'PostgreSQL')
+    void databaseList(String(win.cuadbProfile || '')).catch(() => {});
+}
 function renderDatabasePop() {
   const pop = document.getElementById('dpop');
   if (!pop) return;
@@ -457,11 +487,24 @@ function renderDatabasePop() {
   list.append(loading);
   pop.append(list);
   const profile = String(win.cuadbProfile || '');
-  const query = profile ? `?profile=${encodeURIComponent(profile)}` : '';
-  fetch(`/connection/databases${query}`)
-    .then(async (response) => {
-      if (!response.ok) throw new Error('unsupported');
-      list.innerHTML = await response.text();
+  databaseList(profile)
+    .then((markup) => {
+      if (!list.isConnected || profile !== String(win.cuadbProfile || '')) return;
+      list.innerHTML = markup;
+      void databaseList(profile, true)
+        .then((detail) => {
+          if (!list.isConnected || profile !== String(win.cuadbProfile || '')) return;
+          const detailed = new DOMParser().parseFromString(detail, 'text/html');
+          const rows = Array.from(detailed.querySelectorAll('[data-use-db]'));
+          for (const row of Array.from(list.querySelectorAll('[data-use-db]'))) {
+            const match = rows.find(
+              (item) => item.getAttribute('data-use-db') === row.getAttribute('data-use-db'),
+            );
+            const size = match?.querySelector('small');
+            if (size && !row.querySelector('small')) row.append(size);
+          }
+        })
+        .catch(() => {});
     })
     .catch(() => {
       list.replaceChildren();
@@ -478,6 +521,7 @@ async function useDatabase(/** @type {HTMLElement} */ option) {
   const base = option.dataset.base ?? '';
   try {
     const derived = await requestDatabase(base || activeProfile().split('~')[0] || '', database);
+    databaseLists.clear();
     win.cuadbProfile = derived;
     currentDb = { ...currentDb, db: database };
     const url = new URL('/', location.origin);
@@ -505,7 +549,7 @@ async function requestDatabase(/** @type {string} */ profile, /** @type {string}
     headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-csrf-token': token },
     body,
   });
-  if (!response.ok) throw new Error('Database unavailable');
+  if (!response.ok) throw new Error(String(response.status));
   const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
   const result = doc.querySelector('#use-result');
   const derived = result?.getAttribute('data-derived');
@@ -1898,14 +1942,15 @@ function formatDates(/** @type {ParentNode} */ root = document) {
 
 /** Successful navigation saves only the catalog coordinates. */
 function saveWorkspace(/** @type {string} */ path = '') {
-  if (!S.restore) return;
   const url = new URL(path || '/', location.origin);
   const profile = url.searchParams.get('profile') || activeProfile();
   const derived = profile.includes('~');
   const tab = url.pathname.split('/').pop() ?? '';
+  const connection = { profile: profile.split('~')[0], database: derived ? currentDb.db : '' };
+  prefs.store('connection', connection);
+  if (!S.restore) return;
   prefs.store('last', {
-    profile: profile.split('~')[0],
-    database: derived ? currentDb.db : '',
+    ...connection,
     schema: url.searchParams.get('schema'),
     relation: url.searchParams.get('relation'),
     tab: ['data', 'structure', 'indexes'].includes(tab) ? tab : 'data',
@@ -2482,11 +2527,14 @@ document.addEventListener('click', async (event) => {
       toast('This connection could not be refreshed.');
       return;
     }
+    offlineRestore = false;
+    databaseLists.clear();
     win.cuadbProfile = nextProfile;
     const url = new URL('/', location.origin);
     if (win.cuadbProfile) url.searchParams.set('profile', win.cuadbProfile);
     history.pushState({}, '', url);
     syncDatabase(profile);
+    prefetchDatabaseNames();
     saveWorkspace();
     closePops();
     document.getElementById('f')?.focus();
@@ -2642,7 +2690,7 @@ document.addEventListener('click', async (event) => {
   }
   if (target.closest('#rall')) {
     Object.assign(S, prefs.DEF);
-    for (const key of ['last', 'sidebar-width', 'inspector-width', 'schemas'])
+    for (const key of ['last', 'connection', 'sidebar-width', 'inspector-width', 'schemas'])
       prefs.store(key, null);
     document.documentElement.style.removeProperty('--sw');
     document.documentElement.style.removeProperty('--shw');
@@ -2943,7 +2991,10 @@ document.addEventListener('htmx:afterSwap', (event) => {
       const name = document.getElementById('cname');
       if (selected instanceof HTMLElement && name)
         name.textContent = selected.dataset.label ?? 'Connection';
-      if (selected instanceof HTMLElement) syncDatabase(selected);
+      if (selected instanceof HTMLElement && !offlineRestore) {
+        syncDatabase(selected);
+        queueMicrotask(prefetchDatabaseNames);
+      }
       const remembered = activeProfile().includes('~')
         ? new URLSearchParams(location.search).get('database')
         : '';
@@ -2954,7 +3005,12 @@ document.addEventListener('htmx:afterSwap', (event) => {
       }
       if (document.getElementById('dpop')?.classList.contains('show')) renderDatabasePop();
       const dot = document.getElementById('cdot');
-      if (selected instanceof HTMLElement && dot) {
+      if (
+        selected instanceof HTMLElement &&
+        dot &&
+        !offlineRestore &&
+        selected.dataset.state !== 'Status not checked'
+      ) {
         const ready = selected.dataset.ready === 'true';
         dot.classList.toggle('off', !ready);
         document
@@ -3114,6 +3170,7 @@ document.addEventListener('htmx:afterRequest', (event) => {
     [403, 404].includes(Number(detail.xhr?.status))
   ) {
     prefs.store('last', null);
+    prefs.store('connection', null);
     win.cuadbProfile = '';
     currentDb = { db: '', state: '', label: '', engine: '', access: 'read' };
     history.replaceState({}, '', '/');
@@ -3210,12 +3267,17 @@ async function restoreLocation(/** @type {boolean} */ initial = false) {
   const navigation = ++restoringLocation;
   const url = new URL(location.href);
   const bare = initial && url.pathname === '/' && !url.search && !url.hash;
-  const saved = bare && S.restore ? prefs.load('last') : null;
+  const workspace = bare && S.restore ? prefs.load('last') : null;
+  const remembered = bare ? (prefs.load('connection') ?? workspace) : null;
+  const saved =
+    workspace?.profile === remembered?.profile && workspace?.database === remembered?.database
+      ? workspace
+      : null;
   let profile = url.searchParams.get('profile') || '';
   let database = '';
-  if (saved && typeof saved.profile === 'string') {
-    profile = saved.profile;
-    database = typeof saved.database === 'string' ? saved.database : '';
+  if (remembered && typeof remembered.profile === 'string') {
+    profile = remembered.profile;
+    database = typeof remembered.database === 'string' ? remembered.database : '';
   } else if (profile.includes('~')) {
     const hex = profile.split('~')[1] ?? '';
     if (/^(?:[0-9a-f]{2}){1,63}$/.test(hex)) {
@@ -3229,13 +3291,40 @@ async function restoreLocation(/** @type {boolean} */ initial = false) {
     const base = profile.split('~')[0] ?? '';
     try {
       profile = await requestDatabase(base, database);
-    } catch {
+    } catch (error) {
+      if (navigation !== restoringLocation || url.href !== location.href) return;
+      if (!(error instanceof Error && ['400', '403', '404'].includes(error.message))) {
+        offlineRestore = true;
+        win.cuadbProfile = base;
+        currentDb = { db: database, state: 'Offline', label: '', engine: '', access: 'read' };
+        setMainHint(`${database} is temporarily unavailable.`);
+        const region = document.querySelector('#mainbody .es');
+        const heading = region?.querySelector('h2');
+        if (heading) heading.textContent = 'Database offline';
+        for (const action of ['Retry', 'Switch']) {
+          const button = document.createElement('button');
+          button.className = 'btn';
+          button.textContent = action;
+          button.addEventListener('click', () => {
+            if (action === 'Retry') void restoreLocation(true);
+            else document.getElementById('cbtn')?.click();
+          });
+          region?.append(button);
+        }
+        const label = document.getElementById('dname');
+        if (label) label.textContent = database;
+        document.getElementById('cdot')?.classList.add('off');
+        fetchInto('/connection/profiles?profile=' + encodeURIComponent(base), '#cpop', 'innerHTML');
+        return;
+      }
       profile = base;
       database = '';
       canRestoreRelation = false;
     }
   }
   if (navigation !== restoringLocation || url.href !== location.href) return;
+  if (offlineRestore && canRestoreRelation) setMainHint('Choose a table from the sidebar.');
+  offlineRestore = false;
 
   const changed = profile !== String(win.cuadbProfile || '');
   win.cuadbProfile = profile;
@@ -3243,6 +3332,7 @@ async function restoreLocation(/** @type {boolean} */ initial = false) {
     currentDb = { db: database, state: '', label: '', engine: '', access: 'read' };
   if (!canRestoreRelation) {
     prefs.store('last', null);
+    prefs.store('connection', null);
     url.pathname = '/';
     url.search = '';
     url.hash = '';
@@ -3404,6 +3494,7 @@ document.addEventListener('cuadb:connection-added', (event) => {
   }, 250);
 });
 function refreshConnections() {
+  databaseLists.clear();
   const list = document.getElementById('cpop');
   if (!list) return;
   return Promise.resolve(
@@ -5033,21 +5124,21 @@ async function checkConnection(retries = 3) {
   const cname = document.getElementById('cname');
   const dname = document.getElementById('dname');
   const button = document.getElementById('cbtn');
-  if (!dot || !button) return;
+  if (!dot || !button || offlineRestore) return;
   dot.classList.remove('off');
   dot.classList.add('pend');
   button.setAttribute('title', 'Checking the connection…');
   try {
-    const base = String(win.cuadbProfile || '').split('~')[0];
-    const response = await fetch(
-      `/connection/profiles${base ? `?profile=${encodeURIComponent(base)}` : ''}`,
-      {
-        cache: 'no-store',
-      },
-    );
+    const active = String(win.cuadbProfile || '');
+    const params = new URLSearchParams({ details: 'true' });
+    if (active) params.set('profile', active);
+    const response = await fetch('/connection/profiles?' + params, {
+      cache: 'no-store',
+    });
     if (!response.ok) throw new Error('status');
     const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
     const selected = doc.querySelector('[data-profile][aria-selected="true"]');
+    if (active !== String(win.cuadbProfile || '') || offlineRestore) return;
     if (!(selected instanceof HTMLElement)) throw new Error('none');
     const state = selected.dataset.state ?? '';
     if (/checking/i.test(state) && retries > 0) {
