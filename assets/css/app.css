@@ -7068,3 +7068,122 @@ html:not(.exm) #tree .partition-parent:has(> .tree-more) > a.row {
     white-space: normal;
   }
 }
+
+/* Shared workspace appearance and native scroll controls. */
+:root {
+  --scroll-thumb: color-mix(in srgb, var(--tx) 64%, var(--sf));
+  --scroll-track: var(--sf);
+  --sidebar-tint: #16756e;
+  --sidebar-end: #5c4ba6;
+  --glass-solid: 82%;
+}
+:root:not([data-scrollbars='system'])
+  :is(#tree, .gw, #insp, .pop, .dlg, .spane, .sqlo, .sqlsheet, textarea, pre, main, .mc) {
+  scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+  scrollbar-width: auto;
+}
+:root[data-scrollbars='thin']
+  :is(#tree, .gw, #insp, .pop, .dlg, .spane, .sqlo, .sqlsheet, textarea, pre, main, .mc) {
+  scrollbar-width: thin;
+}
+:root[data-scrollbars='system']
+  :is(#tree, .gw, #insp, .pop, .dlg, .spane, .sqlo, .sqlsheet, textarea, pre, main, .mc) {
+  scrollbar-color: auto;
+  scrollbar-width: auto;
+}
+:root:not([data-contrast='high']) #side {
+  background: linear-gradient(
+    158deg,
+    color-mix(in srgb, var(--sidebar-tint) 15%, var(--sf)),
+    color-mix(in srgb, var(--sidebar-end) 12%, var(--sf)) 76%
+  );
+}
+:root[data-surface='full-glass'] .app {
+  background:
+    radial-gradient(
+      ellipse at 12% 6%,
+      color-mix(in srgb, var(--sidebar-tint) 35%, var(--bg)),
+      transparent 66%
+    ),
+    radial-gradient(
+      ellipse at 90% 65%,
+      color-mix(in srgb, var(--sidebar-end) 32%, var(--bg)),
+      transparent 74%
+    ),
+    var(--bg);
+}
+:root[data-surface='full-glass'] :is(.app main, #catalog-panel .gw, #sqled, #sqlout) {
+  background: color-mix(in srgb, var(--sf) var(--glass-solid), transparent);
+}
+:root[data-surface='full-glass'] :is(.pop, .mc, .dlg, #insp.sheet, .sqlsheet) {
+  background: color-mix(in srgb, var(--sf) var(--glass-solid), transparent);
+  backdrop-filter: blur(16px);
+}
+:root[data-contrast='high']
+  :is(.app main, #catalog-panel .gw, #sqled, #sqlout, .pop, .mc, .dlg, #insp.sheet, .sqlsheet) {
+  background: var(--sf);
+  backdrop-filter: none;
+}
+@media (forced-colors: active), (prefers-reduced-transparency: reduce) {
+  :root[data-surface='full-glass']
+    :is(
+      .app,
+      .app main,
+      #side,
+      #catalog-panel .gw,
+      #sqled,
+      #sqlout,
+      .pop,
+      .mc,
+      .dlg,
+      #insp.sheet,
+      .sqlsheet
+    ) {
+    background: var(--sf);
+    backdrop-filter: none;
+  }
+}
+:is(.dm td, #sql, .sqlhl, .source-view pre) {
+  font-family: var(--data-font, monospace);
+}
+.source-view {
+  margin: 12px;
+  border: 1px solid var(--bd);
+  border-radius: var(--rad);
+  overflow: hidden;
+}
+.source-view > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--sf2);
+}
+.source-view h4 {
+  flex: 1;
+  margin: 0;
+}
+.source-view .src {
+  margin: 0;
+  padding: 12px;
+  max-inline-size: 100%;
+}
+.source-view.source-wrap .src {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.source-code .k {
+  color: light-dark(#5c349a, #c9a7ff);
+}
+.source-code .s,
+.source-code .q {
+  color: light-dark(#246345, #a3ddb6);
+}
+.source-code .c {
+  color: var(--mu);
+}
+.source-code .n,
+.source-code .f {
+  color: light-dark(#905021, #ffc085);
+}

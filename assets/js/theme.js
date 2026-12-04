@@ -43,6 +43,11 @@
     hideEmpty: false,
     contrast: 'normal',
     surface: 'soft',
+    sidebarTint: '#16756e',
+    sidebarEnd: '#5c4ba6',
+    glass: '82',
+    scrollbars: 'themed',
+    dataFont: 'mono',
     uidens: 'normal',
     iconSize: '14',
   };
@@ -109,7 +114,25 @@
     r.dataset.pal = S.pal;
     r.dataset.tone = TONES[S.theme] ? S.theme : '';
     r.dataset.contrast = S.contrast || 'normal';
-    r.dataset.surface = S.surface || 'soft';
+    r.dataset.surface = ['flat', 'soft', 'glass', 'full-glass'].includes(S.surface)
+      ? S.surface
+      : 'soft';
+    r.dataset.scrollbars = ['themed', 'thin', 'system'].includes(S.scrollbars)
+      ? S.scrollbars
+      : 'themed';
+    r.style.setProperty(
+      '--sidebar-tint',
+      /^#[0-9a-f]{6}$/i.test(S.sidebarTint) ? S.sidebarTint : DEF.sidebarTint,
+    );
+    r.style.setProperty(
+      '--sidebar-end',
+      /^#[0-9a-f]{6}$/i.test(S.sidebarEnd) ? S.sidebarEnd : DEF.sidebarEnd,
+    );
+    r.style.setProperty(
+      '--glass-solid',
+      ['72', '82', '92'].includes(S.glass) ? S.glass + '%' : '82%',
+    );
+    r.style.setProperty('--data-font', FONTS[S.dataFont] || FONTS.mono || 'monospace');
     r.dataset.uidens = S.uidens || 'normal';
     r.dataset.icons = S.icons || 'color';
     r.style.setProperty('--icsz', (Number(S.iconSize) || 14) + 'px');

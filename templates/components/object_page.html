@@ -2,7 +2,15 @@
   <header class="bar"><h1><i class="ic-slot" data-ic="object" data-kind="{{ kind }}" aria-hidden="true"></i><span>{{ schema }}.</span>{{ name }}</h1><span class="tag">{{ kind }}</span><span class="meta">metadata only, never executed</span></header>
   <div class="wrap"><div class="gw st">
     <table><tbody><tr><td class="mu">Kind</td><td>{{ kind }}</td></tr><tr><td class="mu">Schema</td><td>{{ schema }}</td></tr><tr><td class="mu">Name</td><td>{{ name }}</td></tr></tbody></table>
-    <h4>Definition</h4>
-    <pre class="src">{{ definition }}</pre>
+    <section class="source-view" data-source-view>
+      <header><h4>Definition</h4>
+        <button class="btn" type="button" data-source-wrap aria-pressed="false">Wrap</button>
+        <button class="btn" type="button" data-source-format aria-pressed="false">Format view</button>
+        <button class="btn" type="button" data-source-copy>Copy original</button>
+      </header>
+      {% if definition.chars().count() >= 4096 %}<p class="note">Definition preview is capped at 4,096 characters.</p>{% endif %}
+      <pre class="src" data-source-original tabindex="0">{{ definition }}</pre>
+      <pre class="src source-code" data-source-render tabindex="0" hidden></pre>
+    </section>
   </div></div>
 </section>

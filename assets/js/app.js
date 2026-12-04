@@ -616,6 +616,10 @@ function syncSettingsIn(/** @type {HTMLElement | null} */ pop) {
     const btn = /** @type {HTMLElement} */ (node);
     btn.classList.toggle('on', S.accent === (btn.dataset.ac ?? ''));
   });
+  pop.querySelectorAll('input[data-appearance-color]').forEach((control) => {
+    if (control instanceof HTMLInputElement)
+      control.value = S[control.dataset.appearanceColor ?? ''];
+  });
   const color = /** @type {HTMLInputElement | null} */ (pop.querySelector('[data-cc]'));
   if (color) color.value = S.accent || '#0e7c86';
   const reset = /** @type {HTMLButtonElement | null} */ (document.getElementById('rst'));
@@ -2303,6 +2307,38 @@ function columnsRequest(/** @type {boolean | null} */ all) {
 document.addEventListener('click', async (event) => {
   const target = event.target;
   if (!(target instanceof Element)) return;
+  const sourceButton = target.closest(
+    '[data-source-wrap], [data-source-format], [data-source-copy]',
+  );
+  const sourceView = sourceButton?.closest('[data-source-view]');
+  if (sourceButton && sourceView instanceof HTMLElement) {
+    if (sourceButton.hasAttribute('data-source-copy')) {
+      void copyText(
+        sourceView.querySelector('[data-source-original]')?.textContent ?? '',
+        'Definition copied',
+      );
+    } else {
+      const format = sourceButton.hasAttribute('data-source-format');
+      const on = sourceView.classList.toggle(format ? 'source-formatted' : 'source-wrap');
+      sourceButton.setAttribute('aria-pressed', String(on));
+      if (format) renderDefinition(sourceView);
+    }
+    return;
+  }
+  const appearance = target.closest('[data-appearance]')?.getAttribute('data-appearance');
+  if (appearance) {
+    const presets = {
+      linen: { theme: 'paper', pal: 'sand', surface: 'soft', accent: '#306b63' },
+      ink: { theme: 'dark', pal: 'slate', surface: 'flat', accent: '#527fbc' },
+      aurora: { theme: 'dark', pal: 'lagoon', surface: 'full-glass', accent: '#488d99' },
+      contrast: { theme: 'system', pal: 'mono', surface: 'flat', accent: '' },
+    };
+    const preset = presets[/** @type {keyof typeof presets} */ (appearance)];
+    if (preset)
+      Object.assign(S, preset, { contrast: appearance === 'contrast' ? 'high' : 'normal' });
+    applyPrefs();
+    return;
+  }
   if (target.closest('[data-close-insp]')) {
     closeInspector();
     return;
@@ -2723,6 +2759,11 @@ document.addEventListener('change', (event) => {
     return;
   }
   const field = event.target;
+  if (field instanceof HTMLInputElement && field.dataset.appearanceColor) {
+    S[field.dataset.appearanceColor] = field.value;
+    applyPrefs();
+    return;
+  }
   if (field instanceof HTMLSelectElement && field.matches('[data-size-select]')) {
     const size = new URL(field.value, location.origin).searchParams.get('size');
     if (size && ['25', '50', '100', '250', '500', '1000'].includes(size)) {
@@ -3848,6 +3889,22 @@ function highlightSql(/** @type {string} */ text) {
   }
   return out + escapeHtml(text.slice(last)) + '\n';
 }
+function renderDefinition(/** @type {HTMLElement} */ view) {
+  const original = view.querySelector('[data-source-original]');
+  const output = view.querySelector('[data-source-render]');
+  if (!(original instanceof HTMLElement) || !(output instanceof HTMLElement)) return;
+  const source = original.textContent ?? '';
+  const text = view.classList.contains('source-formatted') ? formatSql(source) : source;
+  output.innerHTML = highlightSql(text).replace(/\n$/, '');
+  original.hidden = true;
+  output.hidden = false;
+}
+document.addEventListener('htmx:afterSwap', (event) => {
+  if (!(event.target instanceof Element)) return;
+  event.target.querySelectorAll('[data-source-view]').forEach((node) => {
+    if (node instanceof HTMLElement) renderDefinition(node);
+  });
+});
 function syncSqlHighlight() {
   const area = document.getElementById('sql');
   const layer = document.getElementById('sqlhl');
@@ -3986,17 +4043,27 @@ function formatSql(/** @type {string} */ text) {
   const major =
     /\b(from|where|group by|order by|having|limit|offset|union all|union|returning|values|set)\b/gi;
   const joins = /\b((?:left |right |full |inner |cross )?(?:outer )?join)\b/gi;
-  return text
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(major, (m) => `\n${m.toUpperCase()}`)
-    .replace(joins, (m) => `\n${m.toUpperCase()}`)
-    .replace(
-      /\b(select|insert into|update|delete from|create table|alter table|drop table)\b/gi,
-      (m) => m.toUpperCase(),
-    )
-    .replace(/\b(and|or)\b/gi, (m) => `\n  ${m.toUpperCase()}`)
-    .replace(/^\n/, '');
+  const protectedSql =
+    /(\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$)[\s\S]*?(?:\1|$)|--[^\n]*(?:\n|$)|\/\*[\s\S]*?(?:\*\/|$)|(?:[eE])?'(?:''|\\[\s\S]|[^'])*'|"(?:[^"]|"")*"|`[^`]*`/g;
+  const formatPlain = (/** @type {string} */ part) =>
+    part
+      .replace(/\s+/g, ' ')
+      .replace(major, (m) => `\n${m.toUpperCase()}`)
+      .replace(joins, (m) => `\n${m.toUpperCase()}`)
+      .replace(
+        /\b(select|insert into|update|delete from|create table|alter table|drop table)\b/gi,
+        (m) => m.toUpperCase(),
+      )
+      .replace(/\b(and|or)\b/gi, (m) => `\n  ${m.toUpperCase()}`)
+      .replace(/^\n/, '');
+  let start = 0;
+  let result = '';
+  for (const match of text.matchAll(protectedSql)) {
+    const index = match.index ?? 0;
+    result += formatPlain(text.slice(start, index)) + match[0];
+    start = index + match[0].length;
+  }
+  return (result + formatPlain(text.slice(start))).trim();
 }
 function firstTable() {
   return sqlHints?.tables[0];
